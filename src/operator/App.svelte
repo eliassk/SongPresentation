@@ -3,14 +3,16 @@
   import { app, loadSongs } from './store.svelte';
   import Live from './Live.svelte';
   import Songs from './Songs.svelte';
+  import Layouts from './Layouts.svelte';
   import Displays from './Displays.svelte';
 
-  let tab = $state<'live' | 'songs' | 'displays'>('live');
+  let tab = $state<'live' | 'songs' | 'layouts' | 'displays'>('live');
   loadSongs();
 
   const tabs = [
     { id: 'live', label: 'Live' },
     { id: 'songs', label: 'Songs' },
+    { id: 'layouts', label: 'LED templates' },
     { id: 'displays', label: 'Displays' },
   ] as const;
 
@@ -55,6 +57,8 @@
       <Live />
     {:else if tab === 'songs'}
       <Songs />
+    {:else if tab === 'layouts'}
+      <Layouts />
     {:else}
       <Displays />
     {/if}

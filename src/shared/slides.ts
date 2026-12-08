@@ -1,4 +1,4 @@
-import type { LangStyle, Song, SongMeta } from './types';
+import type { AppState, LangStyle, Layout, Move, Profile, Song, SongMeta } from './types';
 
 // Keep in sync with slideKeys in server/server.cjs.
 export function slideKeys(song: Song | null): string[] {
@@ -90,4 +90,123 @@ export function credits(song: Song | SongMeta, lang: string): [string, string] {
   ].filter(Boolean);
   const b = [song.key, ('order' in song && verseCount(song)) || null, song.copyright && `${L.text} © ${song.copyright}`].filter(Boolean);
   return [a.join(' · '), b.join(' · ')];
+}
+
+/** Layout the screens show for the live song, or null for the standard look. */
+export function liveLayout(st: AppState): Layout | null {
+  if (st.layoutsOff || !st.live.songId) return null;
+  return st.layouts.find((l) => l.id === st.songLayouts[st.live.songId!]) ?? null;
+}
+
+export function applyLayout(p: Profile, l: Layout): Profile {
+  const top = Math.max(p.area.y, l.top);
+  const area =
+    l.place === 'custom'
+      ? { x: l.x, y: l.y, w: Math.min(l.w, 100 - l.x), h: Math.min(l.h, 100 - l.y) }
+      : { ...p.area, y: top, h: Math.max(10, p.area.y + p.area.h - top) };
+  const perLanguage: Record<string, LangStyle> = {};
+  for (const code of new Set([...Object.keys(p.text.perLanguage), ...p.languages])) {
+    const s = p.text.perLanguage[code] ?? defaultLangStyle();
+    perLanguage[code] = { ...s, color: l.textColor, italic: l.italic || s.italic, weight: l.weight || s.weight };
+  }
+  const size = l.textSize ? { autoFit: true, maxSize: l.textSize, minSize: Math.min(p.text.minSize, l.textSize) } : {};
+  return {
+    ...p,
+    area,
+    background: l.background ? p.background : { ...p.background, type: 'transparent' },
+    text: { ...p.text, font: l.font, secondaryColor: l.secondaryColor, perLanguage, lineHeight: l.lineHeight ? l.lineHeight / 100 : p.text.lineHeight, ...size },
+    layout: { ...p.layout, align: l.align, textAlign: l.textAlign },
+    header: {
+      ...p.header,
+      color: l.nameColor,
+      rule: false,
+      numberSize: ((l.textSize || p.header.numberSize) * l.nameSize) / 100,
+      creditsSize: l.textSize ? l.textSize * 0.5 : p.header.creditsSize,
+    },
+  };
+}
+
+const alpha = (hex: string, percent: number) => hex + Math.round(Math.min(100, percent) * 2.55).toString(16).padStart(2, '0');
+
+/** Hidden state of an effect. Text comes in from it and leaves towards it. */
+export function moveCss(move: Move, amount: number): { transform: string; filter: string } {
+  const a = amount / 100;
+  const transform: Partial<Record<Move, string>> = {
+    rise: `translateY(${0.35 * a}em)`,
+    drop: `translateY(${-0.6 * a}em)`,
+    left: `translateX(${-1.2 * a}em)`,
+    right: `translateX(${1.2 * a}em)`,
+    zoom: `scale(${Math.max(0, 1 - 0.4 * a)})`,
+    shrink: `scale(${1 + 0.8 * a})`,
+    flip: `perspective(600px) rotateX(${90 * Math.min(1, a)}deg)`,
+    spin: `rotate(${-90 * a}deg) scale(0.5)`,
+  };
+  return { transform: transform[move] ?? 'none', filter: move === 'blur' ? `blur(${0.25 * a}em)` : 'none' };
+}
+
+const EASING: Record<Layout['easing'], string> = {
+  smooth: 'cubic-bezier(0.16, 1, 0.3, 1)',
+  bounce: 'cubic-bezier(0.34, 1.9, 0.64, 1)',
+  soft: 'ease-in-out',
+  even: 'linear',
+};
+
+/** Delay in ms before one line, word or letter of a verse appears. */
+export function unitDelay(l: Layout, lines: string[], line: number, word = 0, letter = 0): number {
+  const unit = l.textAnimation;
+  if (unit === 'none' || unit === 'all') return 0;
+  const count = (x: string) => (unit === 'lines' ? 1 : unit === 'words' ? x.split(' ').length : x.replace(/ /g, '').length);
+  const sum = (xs: string[]) => xs.reduce((n, x) => n + count(x), 0);
+  const total = sum(lines);
+  let i = sum(lines.slice(0, line));
+  if (unit === 'words') i += word;
+  if (unit === 'letters') i += lines[line].split(' ').slice(0, word).join('').length + letter;
+  if (l.order === 'reverse') i = total - 1 - i;
+  if (l.order === 'random') i = ((Math.abs(Math.sin((i + 1) * 12.9898)) * 43758.5453) % 1) * total;
+  return i * l.pace * (unit === 'lines' ? 2.6 : unit === 'letters' ? 0.25 : 1);
+}
+
+function idleCss(l: Layout): string {
+  const a = l.idleAmount / 100;
+  if (l.idle === 'breathe') return `--idle-t:scale(${1 + 0.03 * a});--idle-o:1`;
+  if (l.idle === 'float') return `--idle-t:translateY(${-0.15 * a}em);--idle-o:1`;
+  if (l.idle === 'sway') return `--idle-t:rotate(${1.2 * a}deg);--idle-o:1`;
+  return `--idle-t:none;--idle-o:${Math.max(0.2, 1 - 0.3 * a)}`;
+}
+
+/** Inline CSS for the text. Plain shadows and hex colours, because older OBS browsers lack newer CSS. */
+export function layoutCss(l: Layout): string {
+  const shadows: string[] = [];
+  if (l.outline)
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI) / 8;
+      shadows.push(`${(Math.cos(a) * l.outline).toFixed(1)}px ${(Math.sin(a) * l.outline).toFixed(1)}px 0 ${l.outlineColor}`);
+    }
+  if (l.shadow) shadows.push(`0 3px 8px ${alpha('#000000', l.shadow)}`, `0 0 3px ${alpha('#000000', l.shadow)}`);
+  if (l.glow) shadows.push(`0 0 ${10 + l.glow * 0.3}px ${alpha(l.glowColor, l.glow)}`);
+  const { transform, filter } = moveCss(l.animStyle, l.animAmount);
+  return [
+    `text-shadow:${shadows.join(',') || 'none'}`,
+    `letter-spacing:${l.letterSpacing / 100}em`,
+    `text-transform:${l.uppercase ? 'uppercase' : 'none'}`,
+    'font-synthesis-weight:none',
+    `--from-t:${transform}`,
+    `--from-f:${filter}`,
+    `--anim:${l.animMs}ms`,
+    `--ease:${EASING[l.easing]}`,
+    `--idle:${l.idleMs}ms`,
+    idleCss(l),
+    `--box:${alpha(l.boxColor, l.box)}`,
+    `--box-r:${l.boxRadius}px`,
+  ].join(';');
+}
+
+/** Numbers the stanzas of a pasted poem, so each one becomes a screen. Text that already has "[1]" marks is kept. */
+export function numberStanzas(text: string): string {
+  if (/^\s*\[.+\]\s*$/m.test(text) || !text.trim()) return text;
+  return text
+    .trim()
+    .split(/\r?\n(?:[^\S\n]*\r?\n)+/)
+    .map((s, i) => `[${i + 1}]\n${s}`)
+    .join('\n\n');
 }

@@ -51,6 +51,7 @@ function baseProfile(overrides) {
     showNotes: false,
     blankWithScreens: true,
     missingLanguage: 'fallbackSingle',
+    useLayouts: false,
     ...overrides,
   };
 }
@@ -64,6 +65,7 @@ const profiles = () => [
     height: 1024,
     languages: ['pl', 'no'],
     area: { x: 5, y: 4, w: 90, h: 60 },
+    useLayouts: true,
   }),
   baseProfile({
     id: 'stage',
@@ -93,6 +95,9 @@ const state = () => ({
   disabled: {},
   notes: {},
   sung: {},
+  layouts: [],
+  songLayouts: {},
+  layoutsOff: false,
   markPresets: ['Solo', 'All', 'Men', 'Women', 'Instr.'],
   profiles: profiles(),
   languages: languages(),

@@ -1,0 +1,24 @@
+<style>
+  svg { position: absolute; left: 0; top: 0; width: 100%; }
+  .bulb { animation: bulb 3.6s ease-in-out infinite; }
+  i { position: absolute; border-radius: 50%; background: radial-gradient(#fff6d6, #ffd16ecc 20%, #ffaa3200 70%); animation: rise linear infinite; }
+  @keyframes bulb { 50% { opacity: 0.45; } }
+  @keyframes rise { 0% { opacity: 0; transform: none; } 25% { opacity: 0.7; } 50% { opacity: 0.2; } 75% { opacity: 0.7; } 100% { opacity: 0; transform: translate(20px, -260px); } }
+</style>
+<div id="sparks"></div>
+<svg viewBox="0 0 2048 150">
+  <path d="M0 14Q341.5 138 683 14Q1024.5 138 1366 14Q1707.5 138 2049 14" fill="none" stroke="#1c3a26" stroke-width="5"/>
+  <g id="bulbs"></g>
+</svg>
+<script>
+  const colors = ['#ffcf5c', '#ff6a5c', '#7fd88a', '#6fb7ff'];
+  document.getElementById('bulbs').innerHTML = Array.from({ length: 30 }, (_, i) => {
+    const x = 34 + i * 68.3, t = (x % 683) / 683, c = colors[i % 4];
+    return `<g transform="translate(${x} ${14 + 248 * t * (1 - t)})"><rect x="-5" y="-2" width="10" height="11" rx="2" fill="#1c3a26"/>
+      <g class="bulb" style="animation-delay:${(i % 4) * -0.9}s"><circle cy="22" r="32" fill="${c}" opacity=".16"/><circle cy="22" r="20" fill="${c}" opacity=".22"/><path d="M-7 9H7C14 20 8 34 0 40-8 34-14 20-7 9Z" fill="${c}"/></g></g>`;
+  }).join('');
+  document.getElementById('sparks').innerHTML = Array.from({ length: 80 }, () => {
+    const s = 8 + Math.random() * 24, d = 9 + Math.random() * 10;
+    return `<i style="left:${Math.random() * 100}%;top:${15 + Math.random() * 95}%;width:${s}px;height:${s}px;animation-duration:${d}s;animation-delay:${-Math.random() * d}s"></i>`;
+  }).join('');
+</script>

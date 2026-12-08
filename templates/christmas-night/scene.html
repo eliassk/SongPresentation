@@ -1,0 +1,75 @@
+<style>
+  svg, canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  i { position: absolute; border-radius: 50%; background: #fff; animation: twinkle ease-in-out infinite alternate; }
+  #guide { left: auto; right: 2%; top: 2%; width: auto; height: 36%; aspect-ratio: 1; }
+  .halo { animation: breathe 4s ease-in-out infinite alternate; }
+  .window { animation: flicker 5s ease-in-out infinite alternate; }
+  @keyframes twinkle { from { opacity: 0.9; } to { opacity: 0.15; } }
+  @keyframes breathe { from { opacity: 0.55; transform: scale(0.88); } to { opacity: 1; transform: scale(1); } }
+  @keyframes flicker { from { opacity: 1; } to { opacity: 0.7; } }
+</style>
+<div id="stars"></div>
+<svg id="guide" viewBox="-100 -100 200 200">
+  <defs><radialGradient id="h"><stop offset="0" stop-color="#fff3c4" stop-opacity=".75"/><stop offset=".35" stop-color="#ffd97a" stop-opacity=".2"/><stop offset="1" stop-color="#ffd97a" stop-opacity="0"/></radialGradient></defs>
+  <circle class="halo" r="95" fill="url(#h)"/>
+  <path d="M0-62 5-8 0 0-5-8ZM0 96 5 8 0 0-5 8ZM-58 0-8-5 0 0-8 5ZM58 0 8-5 0 0 8 5Z" fill="#fff6d8"/>
+  <path d="M-26-26-2-7-7-2ZM26-26 2-7 7-2ZM-26 26-2 7-7 2ZM26 26 2 7 7 2Z" fill="#ffe6a3"/>
+  <circle r="8" fill="#fff"/>
+</svg>
+<svg viewBox="0 0 2048 1024" preserveAspectRatio="xMidYMax slice">
+  <path id="far" fill="#18335c"/>
+  <path d="M0 850Q300 790 640 850T1300 835T2048 815V1024H0Z" fill="#3c5f92"/>
+  <g transform="translate(930 800)">
+    <path d="M0 40V8L38-22 76 8V40ZM112 44V18L142-6 172 18V44Z" fill="#12233f"/>
+    <path d="M-9 12 38-27 85 12 76 14 38-17 0 14ZM104 21 142-11 180 21 172 23 142-2 112 23Z" fill="#b9cdea"/>
+    <path class="window" d="M16 14H32V32H16ZM45 14H61V32H45ZM134 22H150V38H134Z" fill="#ffd36b"/>
+  </g>
+  <path id="near" fill="#0b1c38"/>
+  <path d="M0 960Q360 900 800 962T1500 950T2048 935V1024H0Z" fill="#7f9fca"/>
+</svg>
+<canvas></canvas>
+<script>
+  // Fixed seed: the sky looks the same on every screen.
+  let seed = 24;
+  const r = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  document.getElementById('stars').innerHTML = Array.from({ length: 70 }, () => {
+    const s = 2 + r() * 4;
+    return `<i style="left:${r() * 100}%;top:${r() * 62}%;width:${s}px;height:${s}px;animation-duration:${2.5 + r() * 4}s;animation-delay:${r() * -6}s"></i>`;
+  }).join('');
+
+  const fir = ([x, base, h]) => {
+    const w = h * 0.36;
+    const tier = (top, bottom, half) => `M${x} ${base - h * top}L${x + half} ${base - h * bottom}Q${x} ${base - h * (bottom - 0.05)} ${x - half} ${base - h * bottom}Z`;
+    return tier(1, 0.62, w * 0.5) + tier(0.78, 0.34, w * 0.78) + tier(0.54, 0.06, w);
+  };
+  const firs = (id, list) => document.getElementById(id).setAttribute('d', list.map(fir).join(''));
+  firs('far', [[90, 862, 130], [170, 850, 100], [420, 838, 120], [500, 842, 90], [1180, 850, 100], [1260, 842, 135], [1560, 815, 110], [1640, 812, 140], [1930, 830, 110]]);
+  firs('near', [[60, 985, 290], [215, 965, 210], [345, 955, 150], [1700, 945, 170], [1830, 955, 250], [1985, 965, 310]]);
+
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const flakes = Array.from({ length: 200 }, () => ({ x: Math.random(), y: Math.random(), z: Math.random(), p: Math.random() * 6.28 }));
+  const sprite = document.createElement('canvas');
+  sprite.width = sprite.height = 64;
+  const g = sprite.getContext('2d');
+  g.fillStyle = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  [[0, 1], [0.45, 0.85], [1, 0]].forEach(([at, a]) => g.fillStyle.addColorStop(at, `rgba(255,255,255,${a})`));
+  g.fillRect(0, 0, 64, 64);
+  let last = performance.now();
+  (function draw(now) {
+    requestAnimationFrame(draw);
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)) || 0;
+    last = now || last;
+    if (canvas.width !== innerWidth || canvas.height !== innerHeight) { canvas.width = innerWidth; canvas.height = innerHeight; }
+    const { width: w, height: h } = canvas, u = h / 1024;
+    ctx.clearRect(0, 0, w, h);
+    for (const f of flakes) {
+      f.p += dt * 0.7;
+      f.y += ((34 + f.z * 75) * dt) / 1024;
+      if (f.y > 1.03) f.y = -0.03;
+      const s = (5 + f.z * f.z * 17) * u;
+      ctx.globalAlpha = 0.35 + f.z * 0.5;
+      ctx.drawImage(sprite, f.x * w + Math.sin(f.p) * (8 + f.z * 22) * u - s / 2, f.y * h - s / 2, s, s);
+    }
+  })();
+</script>

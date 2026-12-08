@@ -481,6 +481,10 @@
                   {#if draft.background.type === 'color'}<div class="field"><span>{t("Colour")}</span><input type="color" bind:value={draft.background.color} aria-label={t("Background colour")} /></div>{/if}
                 </div>
                 <div class="group">
+                  <h3>{t("LED templates")}</h3>
+                  <label class="check"><input type="checkbox" bind:checked={draft.useLayouts} /> {t("Show LED templates on this display")}</label>
+                </div>
+                <div class="group">
                   <h3>{t("Transition")}</h3>
                   <div class="field"><span>{t("Fade")}</span><input type="range" min="0" max="1500" step="50" bind:value={draft.transitionMs} /><output>{draft.transitionMs}ms</output></div>
                 </div>

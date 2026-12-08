@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../shared/i18n.svelte';
-  import { app, getSong, saveSong, deleteSong, songName } from './store.svelte';
-  import { parseLyrics, formatLyrics } from '../shared/slides';
+  import { app, link, getSong, saveSong, deleteSong, songName } from './store.svelte';
+  import { numberStanzas, parseLyrics, formatLyrics } from '../shared/slides';
   import type { Song, SongHeader } from '../shared/types';
   import StImport from './StImport.svelte';
 
@@ -29,6 +29,10 @@
     copyright: string;
     key: string;
     header: SongHeader;
+    layout: string;
+    /** Reader's name. Stored as the note of the first verse. */
+    name: string;
+    poem?: boolean;
     title: Record<string, string>;
     text: Record<string, string>;
   }
@@ -51,6 +55,8 @@
       copyright: s.copyright ?? '',
       key: s.key ?? '',
       header: s.header ?? 'full',
+      layout: app.state!.songLayouts[s.id] ?? '',
+      name: app.state!.notes[s.id]?.[s.order[0]]?.text ?? '',
       title: { ...s.title },
       text: Object.fromEntries(langs.map((l) => [l.code, formatLyrics(s, l.code)])),
     };
@@ -59,8 +65,17 @@
 
   function newSong() {
     original = null;
-    draft = { number: '', collection: '', collectionKey: '', author: '', year: '', composer: '', copyright: '', key: '', header: 'full', title: {}, text: {} };
+    draft = { number: '', collection: '', collectionKey: '', author: '', year: '', composer: '', copyright: '', key: '', header: 'full', layout: '', name: '', title: {}, text: {} };
     msg = '';
+  }
+
+  // Keeps the layout and collection of the last poem, so a whole evening goes in fast.
+  let lastPoem: { layout: string; collection: string; collectionKey: string } | null = null;
+  function newPoem() {
+    const layouts = app.state!.layouts;
+    newSong();
+    const collection = t('Poems');
+    Object.assign(draft!, { collection, collectionKey: collection[0], ...lastPoem, layout: lastPoem ? (layouts.find((l) => l.id === lastPoem!.layout)?.id ?? '') : (layouts[0]?.id ?? ''), header: 'title', poem: true });
   }
 
   async function save() {
@@ -68,7 +83,7 @@
     const lyrics: Song['lyrics'] = {};
     let order: string[] = [];
     for (const l of langs) {
-      const parsed = parseLyrics(draft.text[l.code] ?? '');
+      const parsed = parseLyrics(draft.poem ? numberStanzas(draft.text[l.code] ?? '') : (draft.text[l.code] ?? ''));
       if (!parsed.order.length) continue;
       lyrics[l.code] = parsed.verses;
       if (parsed.order.length > order.length) order = parsed.order;
@@ -92,6 +107,11 @@
     const saved = await saveSong(song);
     original = saved;
     draft.id = saved.id;
+    if (draft.layout !== (app.state!.songLayouts[saved.id] ?? '')) link.send('songLayoutSet', { songId: saved.id, layoutId: draft.layout });
+    const first = order[0];
+    if (first && song.number == null && draft.name.trim() !== (app.state!.notes[saved.id]?.[first]?.text ?? ''))
+      link.send('noteSet', { songId: saved.id, key: first, text: draft.name.trim() });
+    if (draft.poem) lastPoem = { layout: draft.layout, collection: draft.collection, collectionKey: draft.collectionKey };
     msg = t('Saved.');
   }
 
@@ -116,6 +136,7 @@
           <input class="grow" placeholder={t("Filter by number, title or line")} bind:value={q} aria-label={t("Filter songs")} />
           <button class="primary" onclick={newSong}>{t("New song")}</button>
         </div>
+        <button onclick={newPoem}>{t("New poem")}</button>
       </div>
       <div class="list">
         {#each filtered as s (s.id)}
@@ -150,7 +171,15 @@
               <option value="none">{t("None, lyrics only")}</option>
             </select>
           </label>
+          <label>{t("LED template")}
+            <select bind:value={draft.layout}>
+              <option value="">{t("Standard template")}</option>
+              {#each app.state!.layouts as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+            </select>
+          </label>
+          {#if !draft.number}<label class="wide">{t("Who reads it")} <input bind:value={draft.name} placeholder={t("Name shown above the text")} /></label>{/if}
         </div>
+        {#if draft.poem}<p class="muted small">{t("Paste the poem. An empty line starts a new screen.")}</p>{/if}
         <p class="muted small">
           {t("Start each part with")} <code>[1]</code>, <code>[2]</code>, <code>[c]</code> {t("(chorus),")} <code>[b]</code> {t("(bridge).")}
           {t("Repeat")} <code>[c]</code> {t("on its own line to repeat the chorus. Matching keys line up across languages.")}
@@ -196,6 +225,7 @@
   .empty { color: var(--muted); padding: 12px; margin: 0; }
   .editor { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
   .meta { display: grid; grid-template-columns: 90px 1fr 90px 80px; gap: 10px; }
+  .wide { grid-column: span 2; }
   label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 500; color: var(--text-2); }
   .langs { display: grid; gap: 14px; }
   .lang { display: flex; flex-direction: column; gap: 8px; }

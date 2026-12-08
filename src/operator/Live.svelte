@@ -2,8 +2,9 @@
   import { t } from '../shared/i18n.svelte';
   import { untrack } from 'svelte';
   import { app, link, getSong, saveSong, songName, displayUrls } from './store.svelte';
+  import EventFile from './EventFile.svelte';
   import Stage from '../display/Stage.svelte';
-  import { slideKeys, verseLabel, verseCount, sungLanguages } from '../shared/slides';
+  import { slideKeys, verseLabel, verseCount, sungLanguages, liveLayout } from '../shared/slides';
   import type { Song, MedleyPart } from '../shared/types';
   import Check from '@lucide/svelte/icons/check';
   import Radio from '@lucide/svelte/icons/radio';
@@ -26,6 +27,7 @@
   import Layers from '@lucide/svelte/icons/layers';
   import Printer from '@lucide/svelte/icons/printer';
   import FilePlus from '@lucide/svelte/icons/file-plus';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
   import Languages from '@lucide/svelte/icons/languages';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import MessageSquareText from '@lucide/svelte/icons/message-square-text';
@@ -241,6 +243,8 @@
   }
   const verseLangs = (k: string) => (selected ? sungLanguages({ ...selected, sung }, k, langs) : langs);
 
+  let liveLayoutName = $derived(st.layouts.find((l) => l.id === st.songLayouts[st.live.songId ?? ''])?.name);
+
   // Annotations
   let MARKS = $derived(st.markPresets ?? []);
   let annotate = $state(false);
@@ -320,6 +324,7 @@
     if (['ArrowRight', 'ArrowDown', ' ', 'PageDown'].includes(e.key)) link.send('step', { delta: 1 });
     else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) link.send('step', { delta: -1 });
     else if (e.key === 'b' || e.key === '.') link.send('blank', {});
+    else if (e.key === 'l') link.send('layoutsOff', {});
     else if (e.key === 'Enter') goLive(0);
     else if (e.key === ']') link.send('songStep', { delta: 1 });
     else if (e.key === '[') link.send('songStep', { delta: -1 });
@@ -437,6 +442,8 @@
         {#if savedCurrent}<button class="icon ghost" title={t("Delete saved setlist")} aria-label={t("Delete saved setlist")} onclick={deleteSetlist}><Trash size={14} /></button>{/if}
       </div>
 
+      <EventFile name={setlistName} empty={!st.setlist.length} {dirty} />
+
       {#if medley}
         <div class="medley">
           <input placeholder={t("Medley name")} bind:value={medley.name} aria-label={t("Medley name")} />
@@ -542,6 +549,10 @@
             <span class="check" class:off={disabled.size > 0}><Check size={12} strokeWidth={3} /></span>
             {disabled.size > 0 ? t('Enable all') : t('All enabled')}
           </button>
+          <span class="hint headhint">{annotate ? t('Click a line to mark it · notes are saved per song') : t('Click to skip a verse')}</span>
+          <button class="toggleall" class:on={annotate} aria-pressed={annotate} onclick={() => (annotate = !annotate)}><PenLine size={14} /> {t("Annotate")}</button>
+        </div>
+        <div class="picks">
           <label class="sungpick" title={t("Language the singers sing. Stage and singers' screens follow it. Each verse can override it.")}>
             <Languages size={14} />
             <select value={sung['*'] ?? ''} onchange={(e) => setSung('*', e.currentTarget.value)} aria-label={t("Sung language for the whole song")}>
@@ -549,9 +560,13 @@
               {#each langOptions as o (o.code)}<option value={o.code}>{t("Sung in")} {o.name}</option>{/each}
             </select>
           </label>
-          <span class="grow"></span>
-          <span class="hint">{annotate ? t('Click a line to mark it · notes are saved per song') : t('Click to skip a verse')}</span>
-          <button class="toggleall" class:on={annotate} aria-pressed={annotate} onclick={() => (annotate = !annotate)}><PenLine size={14} /> {t("Annotate")}</button>
+          <label class="sungpick" title={t("LED template for this song")}>
+            <Sparkles size={14} />
+            <select value={st.songLayouts[selected.id] ?? ''} onchange={(e) => link.send('songLayoutSet', { songId: selected!.id, layoutId: e.currentTarget.value })} aria-label={t("LED template for this song")}>
+              <option value="">{t("Standard template")}</option>
+              {#each st.layouts as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
+            </select>
+          </label>
         </div>
         {#if annotate}
           <label class="presets">
@@ -644,7 +659,7 @@
       </div>
       <div class="previewwrap">
         <div class="preview" style:aspect-ratio="{preview.width} / {preview.height}">
-          <Stage profile={preview} song={st.liveSong} slideIndex={st.live.slideIndex} blank={st.live.blank} disabled={[...liveDisabled]} notes={st.liveSong ? st.notes?.[st.liveSong.id] : undefined} checker />
+          <Stage profile={preview} layout={liveLayout(st)} song={st.liveSong} slideIndex={st.live.slideIndex} blank={st.live.blank} disabled={[...liveDisabled]} notes={st.liveSong ? st.notes?.[st.liveSong.id] : undefined} checker />
         </div>
       </div>
       <div class="nowline">
@@ -661,6 +676,13 @@
         <button class="big blank" class:on={st.live.blank} onclick={() => link.send('blank', {})}><EyeOff size={18} /> {t("Blank")} <kbd>B</kbd></button>
         <button class="big next" aria-label={t("Next verse")} onclick={() => link.send('step', { delta: 1 })}>{t("Next")} <SkipForward size={18} /></button>
       </div>
+      <!-- Below the transport, so it never moves Blank or Next when it appears. -->
+      {#if liveLayoutName || st.layoutsOff}
+        <div class="lookswitch" role="group" aria-label={t("LED template")}>
+          <button class:sel={!st.layoutsOff} aria-pressed={!st.layoutsOff} onclick={() => link.send('layoutsOff', { value: false })}><Sparkles size={15} /> <span class="ellipsis">{liveLayoutName ?? t('Song templates')}</span></button>
+          <button class:sel={st.layoutsOff} aria-pressed={st.layoutsOff} onclick={() => link.send('layoutsOff', { value: true })}>{t("Standard template")} <kbd>L</kbd></button>
+        </div>
+      {/if}
     </div>
 
     <div class="card pad">
@@ -777,8 +799,11 @@
   .part .pi { color: var(--accent-ink); font-weight: 600; min-width: 1.2em; }
   .pv { color: var(--muted); font-size: 12px; margin: 0; }
   .accentbtn { border-color: var(--accent); background: var(--accent-soft); }
-  .sungpick { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
-  .sungpick select { font-size: 12px; padding: 3px 6px; }
+  /* Own row: translated labels and template names vary in length and MUST NOT push Annotate out. */
+  .picks { display: flex; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--line); }
+  .headhint { display: block; flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sungpick { display: flex; align-items: center; gap: 6px; color: var(--muted); flex: 0 1 260px; min-width: 0; }
+  .sungpick select { font-size: 12px; padding: 4px 6px; flex: 1; min-width: 0; }
   .verse { position: relative; }
   .vlang { position: absolute; top: 6px; right: 58px; font-size: 11px; padding: 2px 4px; opacity: 0; transition: opacity 120ms var(--ease); }
   .verse:hover .vlang, .vlang:focus, .vlang.set { opacity: 1; }
@@ -830,7 +855,7 @@
   .chip { background: var(--panel-2); border-radius: 6px; padding: 1px 6px; color: var(--text-2); }
   .golive { padding: 8px 14px; font-size: 14px; border-radius: var(--radius); }
 
-  .toggleall { color: var(--text-2); font-size: 13px; }
+  .toggleall { color: var(--text-2); font-size: 13px; white-space: nowrap; flex: none; }
   .toggleall.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
   .mark { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: #fff; background: var(--accent); border-radius: 4px; padding: 0 5px; margin-right: 8px; line-height: 1.6; vertical-align: 2px; }
   .mark.empty { background: transparent; color: var(--muted); border: 1px dashed var(--line-strong); }
@@ -900,6 +925,9 @@
   .vpos { color: var(--accent-ink); font-weight: 600; }
   /* Columns MUST shrink: translated labels are longer than the English ones. */
   .transport { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 14px 14px; container-type: inline-size; }
+  .lookswitch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 14px 14px; }
+  .lookswitch button { padding: 9px 8px; white-space: nowrap; min-width: 0; }
+  .lookswitch button.sel { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
   .big { padding: 12px 8px; font-size: 15px; font-weight: 600; border-radius: var(--radius); min-width: 0; white-space: nowrap; overflow: hidden; gap: 6px; }
   @container (max-width: 380px) { .big kbd { display: none; } }
   .big.next { background: var(--text); color: #fff; border-color: var(--text); }

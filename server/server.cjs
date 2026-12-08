@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const store = require('./store.cjs');
 const defaults = require('./defaults.cjs');
+const events = require('./events.cjs');
+const templates = require('./templates.cjs');
 const songtreasures = require('./sources/songtreasures.cjs');
 
 const MIME = {
@@ -54,6 +56,8 @@ function resolveMedley(song, getRaw) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
+    // A letter such as "ł" MAY be split between two chunks.
+    req.setEncoding('utf8');
     req.on('data', (c) => (data += c));
     req.on('end', () => {
       try {
@@ -162,6 +166,7 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
 
   const fullState = () => ({
     ...state,
+    layouts: state.layouts.map(templates.slim),
     fitted,
     liveSong: liveSong(),
     songsVersion,
@@ -309,6 +314,29 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       else delete m[key];
       if (!Object.keys(m).length) delete state.sung[songId];
     },
+    // Empty layoutId puts the song back on the standard look.
+    songLayoutSet({ songId, layoutId }) {
+      if (state.layouts.some((l) => l.id === layoutId)) state.songLayouts[songId] = layoutId;
+      else delete state.songLayouts[songId];
+    },
+    // Forces the standard look on every screen until switched back.
+    layoutsOff({ value }) {
+      state.layoutsOff = value ?? !state.layoutsOff;
+    },
+    layoutSave({ layout }) {
+      try {
+        layout = templates.normalize(layout);
+      } catch {
+        return false;
+      }
+      const i = state.layouts.findIndex((l) => l.id === layout.id);
+      if (i === -1) state.layouts.push(layout);
+      else state.layouts[i] = layout;
+    },
+    layoutDelete({ id }) {
+      state.layouts = state.layouts.filter((l) => l.id !== id);
+      for (const [songId, l] of Object.entries(state.songLayouts)) if (l === id) delete state.songLayouts[songId];
+    },
     setlistRename({ name }) {
       state.setlistName = String(name ?? '');
     },
@@ -349,6 +377,12 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     fontStep({ id, delta }) {
       const p = state.profiles.find((x) => x.id === id);
       if (!p) return;
+      // A template with its own size is stepped instead, so the standard size stays untouched.
+      const own = p.useLayouts && p.mode !== 'confidence' && !state.layoutsOff && state.layouts.find((l) => l.id === state.songLayouts[state.live.songId]);
+      if (own && own.textSize) {
+        own.textSize = Math.max(10, Math.min(own.textSize, fitted[id] ?? own.textSize) + delta);
+        return;
+      }
       if (!p.text.autoFit) {
         p.text.size = Math.max(10, p.text.size + delta);
         return;
@@ -461,8 +495,68 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     }
   }
 
+  async function handleEvent(req, res, url) {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+    const route = url.pathname.replace('/api/event/', '');
+    const body = await readBody(req);
+    if (route === 'export') {
+      // Saved first, so the file carries a setlist id and a later import updates the same setlist.
+      actions.setlistSave({ name: body.name });
+      db.saveState();
+      broadcast();
+      const setlist = state.savedSetlists.find((x) => x.name === state.setlistName);
+      return sendJson(res, 200, events.build({ setlist, state, getSong: db.getSong }));
+    }
+    if (route !== 'check' && route !== 'import') return sendJson(res, 404, { error: 'not found' });
+    try {
+      events.validate(body.event);
+    } catch (e) {
+      return sendJson(res, e.status ?? 500, { error: e.message });
+    }
+    if (route === 'check') {
+      const p = events.plan(body.event, state, db.getSong);
+      const title = (s) => [s.collectionKey, s.number, Object.values(s.title)[0]].filter((x) => x != null && x !== '').join(' ');
+      return sendJson(res, 200, {
+        name: body.event.setlist.name,
+        items: body.event.setlist.ids.length,
+        added: p.added.length,
+        changed: [...p.changed.map(title), ...p.changedLayouts.map((l) => l.name)],
+      });
+    }
+    const result = events.apply(body.event, body, state, db.getSong, db.saveSong, () => crypto.randomBytes(4).toString('hex'));
+    // A replaced live song MAY have fewer verses now.
+    const last = slideKeys(getSong(state.live.songId)).length - 1;
+    state.live.slideIndex = Math.max(0, Math.min(state.live.slideIndex, last));
+    songsVersion++;
+    db.saveState();
+    broadcast();
+    return sendJson(res, 200, result);
+  }
+
+  // GET /<id> is the full template with fonts and scene. POST imports a template file.
+  async function handleTemplates(req, res, url) {
+    if (req.method === 'GET') {
+      const found = state.layouts.find((l) => l.id === decodeURIComponent(url.pathname.replace('/api/templates/', '')));
+      return found ? sendJson(res, 200, url.searchParams.has('file') ? templates.wrap(found) : found) : sendJson(res, 404, { error: 'not found' });
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
+    try {
+      const { file, replace } = await readBody(req);
+      const layout = templates.unwrap(file);
+      if (!replace && state.layouts.some((l) => l.id === layout.id)) return sendJson(res, 409, { name: layout.name });
+      actions.layoutSave({ layout });
+      db.saveState();
+      broadcast();
+      return sendJson(res, 200, layout);
+    } catch (e) {
+      return sendJson(res, e.status ?? 500, { error: e.message });
+    }
+  }
+
   async function handleApi(req, res, url) {
     if (url.pathname.startsWith('/api/st/')) return handleSongTreasures(req, res, url);
+    if (url.pathname.startsWith('/api/templates')) return handleTemplates(req, res, url);
+    if (url.pathname.startsWith('/api/event/')) return handleEvent(req, res, url);
     const m = url.pathname.match(/^\/api\/songs(?:\/(.+))?$/);
     if (!m) return sendJson(res, 404, { error: 'not found' });
     const id = m[1] && decodeURIComponent(m[1]);
@@ -484,6 +578,7 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     if (req.method === 'DELETE' && id) {
       db.deleteSong(id);
       delete state.sung[id];
+      delete state.songLayouts[id];
       state.setlist = state.setlist.filter((x) => x !== id);
       if (state.live.songId === id) actions.clear();
       db.saveState();

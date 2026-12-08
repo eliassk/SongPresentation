@@ -8,12 +8,18 @@
   let online = $state(false);
   let songs = $state<SongSummary[]>([]);
   const link = connect(
-    (s) => (st = s),
+    (s) => {
+      // An imported event adds songs while the remote is open.
+      if (st?.songsVersion !== s.songsVersion) loadSongs();
+      st = s;
+    },
     (ok) => (online = ok),
   );
-  fetch('/api/songs')
-    .then((r) => r.json())
-    .then((x) => (songs = x));
+  function loadSongs() {
+    fetch('/api/songs')
+      .then((r) => r.json())
+      .then((x) => (songs = x));
+  }
 
   let lang = $derived(st?.profiles[0]?.languages[0] ?? 'pl');
   let song = $derived(st?.liveSong ?? null);
@@ -70,6 +76,10 @@
       <button type="submit">{t("Go")}</button>
     </form>
   </div>
+
+  {#if st && (st.layoutsOff || st.songLayouts[st.live.songId ?? ''])}
+    <button onclick={() => link.send('layoutsOff', {})}>{st.layoutsOff ? t('Back to song templates') : t('Switch to standard template')}</button>
+  {/if}
 
   {#if st?.setlist.length}
     <h2>{st.setlistName || t('Setlist')}</h2>

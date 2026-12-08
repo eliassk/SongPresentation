@@ -1,6 +1,8 @@
 <script lang="ts">
   import Stage from './Stage.svelte';
   import { connect } from '../shared/ws';
+  import { syncTemplates } from '../shared/templates.svelte';
+  import { liveLayout } from '../shared/slides';
   import type { AppState } from '../shared/types';
 
   // URL: /display/<profileId>
@@ -9,7 +11,10 @@
   let st = $state<AppState | null>(null);
   let online = $state(false);
   const link = connect(
-    (s) => (st = s),
+    (s) => {
+      st = s;
+      syncTemplates(s.layouts);
+    },
     (ok) => (online = ok),
   );
 
@@ -29,6 +34,7 @@
 {#if profile && st}
   <Stage
     {profile}
+    layout={liveLayout(st)}
     song={st.liveSong}
     slideIndex={st.live.slideIndex}
     blank={st.live.blank}

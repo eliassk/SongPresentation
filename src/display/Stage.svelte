@@ -1,10 +1,13 @@
 <script lang="ts">
   import Display from './Display.svelte';
   import Confidence from './Confidence.svelte';
-  import type { Profile, Song, VerseNote } from '../shared/types';
+  import { applyLayout } from '../shared/slides';
+  import type { Layout, Profile, Song, VerseNote } from '../shared/types';
 
-  let { profile, song, slideIndex = 0, blank = false, checker = false, disabled = [], notes, onfit, transparent = false }: {
+  let { profile: base, layout = null, song, slideIndex = 0, blank = false, checker = false, disabled = [], notes, onfit, transparent = false }: {
     profile: Profile;
+    /** Layout of the live song. Used only by displays that opted in. */
+    layout?: Layout | null;
     song: Song | null;
     slideIndex?: number;
     blank?: boolean;
@@ -17,6 +20,9 @@
     /** No background, even on the singers' view. Set by "?bg=transparent". */
     transparent?: boolean;
   } = $props();
+
+  let themed = $derived(layout && base.useLayouts && base.mode !== 'confidence' ? layout : null);
+  let profile = $derived(themed ? applyLayout(base, themed) : base);
 
   let w = $state(0);
   let h = $state(0);
@@ -34,7 +40,7 @@
     {#if profile.mode === 'confidence'}
       <Confidence {profile} {song} {slideIndex} {blank} {disabled} notes={profile.showNotes ? notes : undefined} {onfit} {transparent} />
     {:else}
-      <Display {profile} {song} {slideIndex} {blank} notes={profile.showNotes ? notes : undefined} {onfit} />
+      <Display {profile} layout={themed} nameNotes={themed?.nameFromNote ? notes : undefined} {transparent} {song} {slideIndex} {blank} notes={profile.showNotes ? notes : undefined} {onfit} />
     {/if}
   </div>
 </div>

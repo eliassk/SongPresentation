@@ -100,12 +100,31 @@ Songs tab → **Sign in to SongTreasures** → pick collections and languages �
 - **Screens follow selection** makes a click in the list go live immediately.
 - Language buttons per display: click = only that language, Shift-click = add or remove a column.
 - Setlists: name, save, load, start new, print for musicians.
+- **L** switches the screens between the song's template and the standard one.
 
 ## Displays tab
 
 - Drag the song number, credits or lyrics in the preview to resize. Drag the text-area label to move it, its corners to resize.
 - **Text area** keeps text off the lower part of the LED wall (default: upper 60%).
 - **Reset layout** restores a profile's defaults (name is kept).
+
+## Events: prepare on one computer, show on another
+
+1. Build a setlist in the Live tab, name it, and click **Export event**.
+2. Send the `.songevent.json` file to the person running the screens.
+3. They click **Import event** in their Live tab.
+
+The file holds the songs, medleys, notes, skipped verses, sung languages and LED templates. Displays stay as they are on each computer. Importing a newer file of the same event updates its setlist. Both computers MUST run a version with this feature. SongTreasures songs in the file MUST stay within the church's licence.
+
+## LED templates and poems
+
+- Every song uses the standard template. Other templates are files: **LED templates → Import template**. The app ships with none. Ready ones are in [`templates/`](templates/) (`*.ledtemplate.json`).
+- Edit a template in the app, then **Export** it to share it. An event file already includes the templates its songs use.
+- A template can carry its own fonts and a **scene**: an HTML file drawn behind the text, with inline CSS, SVG and scripts. It runs in a sandbox without network, so images MUST be data URLs. Leave its background transparent.
+- To build one from source, make a folder like `templates/christmas-night/` and run `node templates/pack.mjs`.
+- Pick a template for a song in the Live or Songs tab. It is remembered and returns each time the song is shown. Only displays with **Show LED templates on this display** (Displays → Screen) use it; by default the LED wall.
+- Songs tab → **New poem**: paste the text, an empty line starts a new screen.
+- The name above a poem comes from the verse note (**Who reads it**, or **Annotate** in the Live tab). It stays until a later verse has another note. Numbered songs never show their notes this way.
 
 ## Slides (announcements, Bible readings)
 

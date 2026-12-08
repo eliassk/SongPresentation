@@ -1,0 +1,36 @@
+{
+  "id": "christmas-corner",
+  "name": "Christmas corner (transparent)",
+  "background": false,
+  "textColor": "#ffffff",
+  "secondaryColor": "#cfdcf2",
+  "font": "'Berkshire Swash', Georgia, serif",
+  "textAlign": "left",
+  "align": "top",
+  "textAnimation": "words",
+  "glow": 45,
+  "place": "custom",
+  "textSize": 40,
+  "fonts": [
+    {
+      "family": "Berkshire Swash",
+      "weight": "400",
+      "range": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212",
+      "file": "berkshire-swash-latin-400-normal.woff2"
+    },
+    {
+      "family": "Berkshire Swash",
+      "weight": "400",
+      "range": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF",
+      "file": "berkshire-swash-latin-ext-400-normal.woff2"
+    }
+  ],
+  "x": 2,
+  "y": 4,
+  "w": 45,
+  "h": 60,
+  "glowColor": "#ffffff",
+  "nameSize": 115,
+  "nameColor": "#cfdcf2",
+  "shadow": 80
+}

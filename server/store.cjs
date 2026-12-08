@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const defaults = require('./defaults.cjs');
+const templates = require('./templates.cjs');
 
 function readJson(file, fallback) {
   try {
@@ -47,6 +48,13 @@ function open(dataDir) {
       if (st && st.color?.toLowerCase() === '#e9c46a') st.color = '#cfcfcf';
     }
     state.greyMigrated = true;
+  }
+  state.layouts = state.layouts.map((l) => templates.normalize(l));
+  // Once: the LED wall of an older install starts using song layouts.
+  if (!state.layoutsAdded) {
+    const wall = state.profiles.find((p) => p.id === 'led-wall') ?? state.profiles.find((p) => p.mode !== 'confidence');
+    if (wall) wall.useLayouts = true;
+    state.layoutsAdded = true;
   }
   const songs = new Map(readJson(songsFile, defaults.songs).map((s) => [s.id, s]));
 

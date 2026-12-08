@@ -1,3 +1,4 @@
+import { syncTemplates } from '../shared/templates.svelte';
 import { connect } from '../shared/ws';
 import type { AppState, Song, SongSummary } from '../shared/types';
 
@@ -11,6 +12,7 @@ let songsVersion = -1;
 export const link = connect(
   (s) => {
     app.state = s;
+    syncTemplates(s.layouts);
     if (s.songsVersion !== songsVersion) {
       if (songsVersion !== -1) loadSongs();
       songsVersion = s.songsVersion;

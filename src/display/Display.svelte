@@ -1,10 +1,18 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { Profile, Song, VerseNote } from '../shared/types';
-  import { slideKeys, verseLabel, defaultLangStyle, credits, metaFor, sungLanguages } from '../shared/slides';
+  import { fade } from 'svelte/transition';
+  import { assets } from '../shared/templates.svelte';
+  import Scene from './Scene.svelte';
+  import type { Layout, Move, Profile, Song, VerseNote } from '../shared/types';
+  import { slideKeys, verseLabel, defaultLangStyle, credits, metaFor, sungLanguages, layoutCss, moveCss, unitDelay } from '../shared/slides';
 
-  let { profile, song, slideIndex = 0, blank = false, notes, onfit }: {
+  let { profile, layout = null, transparent = false, nameNotes, song, slideIndex = 0, blank = false, notes, onfit }: {
     profile: Profile;
+    /** Already applied to the profile. Adds the scene and the text animation. */
+    layout?: Layout | null;
+    transparent?: boolean;
+    /** Notes to take the reader's name from. */
+    nameNotes?: Record<string, VerseNote>;
     song: Song | null;
     slideIndex?: number;
     blank?: boolean;
@@ -41,13 +49,20 @@
   const h = $derived(profile.header);
   // A song without an author or copyright MUST NOT show a lone verse count.
   let hasCredits = $derived(!!meta && !!(meta.author || meta.composer || meta.copyright));
+  // The name stays until a later verse names someone else.
+  // A numbered song MUST NOT show its notes here: they are meant for the band.
+  let name = $derived.by(() => {
+    if (!nameNotes || !key || meta?.number != null) return '';
+    const upTo = keys.slice(0, Math.min(slideIndex, keys.length - 1) + 1);
+    return upTo.map((k) => nameNotes[k]?.text?.trim()).filter(Boolean).pop() ?? '';
+  });
   let headerStyle = $derived(meta?.header ?? 'full');
   let showIdLine = $derived(
     !!meta && (!!title || (headerStyle === 'full' && ((h.showNumber && meta.number != null) || (h.showCollection && !!meta.collectionKey)))),
   );
-  let showCreditLine = $derived(headerStyle === 'full' && h.showCredits && hasCredits);
+  let showCreditLine = $derived(!name && headerStyle === 'full' && h.showCredits && hasCredits);
   // An empty header MUST NOT take space or draw its rule.
-  let showHeader = $derived(h.show && headerStyle !== 'none' && (showIdLine || showCreditLine));
+  let showHeader = $derived(!!name || (h.show && headerStyle !== 'none' && (showIdLine || showCreditLine)));
 
   // One size per song: every slide is fitted off-screen, the smallest wins.
   // Per-slide fitting made the text jump between verses.
@@ -106,14 +121,41 @@
     JSON.stringify(profile);
     void song;
     void blank;
+    void showHeader;
+    void assets.version;
     fit();
     document.fonts?.ready.then(fit);
   });
 
   $effect(() => onfit?.(fontSize));
 
+  let unit = $derived(layout?.textAnimation ?? 'none');
+  let exits = $derived(!!layout && unit !== 'none' && layout.exitStyle !== 'none');
+  // The next verse waits until the old one has left.
+  let start = $derived(layout ? layout.startDelay + (exits && !cut ? layout.exitMs : 0) : 0);
+  const delay = (k: string, l: string, n: number, w = 0, c = 0) =>
+    layout ? Math.round(start + unitDelay(layout, song?.lyrics[l]?.[k] ?? [], n, w, c)) : 0;
+
+  // Only a verse change animates out. Blank and a new song MUST cut at once.
+  function leave(_: Element, { hidden }: { hidden: boolean }) {
+    if (hidden || !layout || !exits || cut || blank) return { duration: 0 };
+    const to = moveCss(layout.exitStyle as Move, layout.animAmount);
+    return { duration: layout.exitMs, css: (p: number) => `opacity:${p};${exitCss(to, p)}` };
+  }
+  // Inverse progress mixes the resting state with the hidden one.
+  const exitCss = (to: { transform: string; filter: string }, p: number) => {
+    const part = (v: string) => v.replace(/(-?[\d.]+)(em|deg)/g, (_, n, u) => `${Number(n) * (1 - p)}${u}`).replace(/scale\(([\d.]+)\)/g, (_, n) => `scale(${1 + (Number(n) - 1) * (1 - p)})`);
+    return `transform:${part(to.transform)};filter:${part(to.filter)}`;
+  };
+
   const style = (l: string) => profile.text.perLanguage[l] ?? defaultLangStyle();
 </script>
+
+{#snippet lineText(line: string, k: string, l: string, n: number)}
+  {#if unit === 'words'}{#each line.split(' ') as w, wi}{wi ? ' ' : ''}<span class="word unit" style:--d="{delay(k, l, n, wi)}ms">{w}</span>{/each}
+  {:else if unit === 'letters'}{#each line.split(' ') as w, wi}{wi ? ' ' : ''}<span class="word">{#each w.split('') as c, ci}<span class="word unit" style:--d="{delay(k, l, n, wi, ci)}ms">{c}</span>{/each}</span>{/each}
+  {:else}{line}{/if}
+{/snippet}
 
 {#snippet slideBody(k: string, hidden: boolean)}
   {@const ls = langsFor(k)}
@@ -121,6 +163,9 @@
     class="body"
     class:hidden
     class:cut={!hidden && cut}
+    class:animated={!hidden && unit !== 'none'}
+    class:idle={!hidden && !!layout && layout.idle !== 'none'}
+    out:leave|global={{ hidden }}
     style="{gridFor(ls)};gap:{profile.layout.gap}px;padding:{profile.layout.padding}px;{hidden ? '' : `--fs:${fontSize}px;`}animation-duration:{profile.transitionMs}ms"
   >
     {#each ls as l, i (l)}
@@ -135,6 +180,9 @@
       >
         <div
           class="inner"
+          class:boxed={!!layout?.box}
+          class:boxcenter={layout?.textAlign === 'center'}
+          class:boxright={layout?.textAlign === 'right'}
           class:labelled={profile.showVerseLabel && metaFor(song!, k).number != null}
           style:text-align={profile.layout.textAlign}
           style:color={i > 0 && profile.text.secondaryColor ? profile.text.secondaryColor : s.color}
@@ -145,12 +193,12 @@
         >
           {#if profile.showVerseLabel && metaFor(song!, k).number != null}<div class="label">{verseLabel(k)}</div>{/if}
           <div class="lines">
-            {#if i === 0 && notes?.[k]?.text}<div class="note">{notes[k].text}</div>{/if}
+            {#if i === 0 && notes?.[k]?.text && !name}<div class="note">{notes[k].text}</div>{/if}
             {#each song!.lyrics[l]?.[k] ?? [] as line, n}
               {#if i === 0 && notes}
-                <div class="line marked" class:nowrap={profile.text.noWrap}><span class="text">{line}</span>{#if notes[k]?.comments?.[n]}<span class="cmt">{notes[k].comments[n]}</span>{/if}{#if notes[k]?.marks?.[n]}<span class="mark">{notes[k].marks[n]}</span>{/if}</div>
+                <div class="line marked" class:nowrap={profile.text.noWrap} class:unit={unit === 'lines' || unit === 'all'} style:--d="{delay(k, l, n)}ms"><span class="text">{@render lineText(line, k, l, n)}</span>{#if notes[k]?.comments?.[n]}<span class="cmt">{notes[k].comments[n]}</span>{/if}{#if notes[k]?.marks?.[n]}<span class="mark">{notes[k].marks[n]}</span>{/if}</div>
               {:else}
-                <div class="line" class:nowrap={profile.text.noWrap}>{line}</div>
+                <div class="line" class:nowrap={profile.text.noWrap} class:unit={unit === 'lines' || unit === 'all'} style:--d="{delay(k, l, n)}ms">{@render lineText(line, k, l, n)}</div>
               {/if}
             {/each}
           </div>
@@ -165,10 +213,17 @@
   style:background={profile.background.type === 'color' ? profile.background.color : 'transparent'}
   style:font-family={profile.text.font}
 >
+  <!-- A keyed each keeps the old layout readable while it fades out. -->
+  {#each layout && !blank && song && key ? [layout] : [] as l (`${l.id}:${l.rev}`)}
+    <div class="scenewrap" transition:fade={{ duration: 500 }}>
+      <Scene layout={l} {transparent} />
+    </div>
+  {/each}
   {#if !blank && song && key}
     <div
       class="slide"
-      class:shadow={profile.text.shadow}
+      class:shadow={profile.text.shadow && !layout}
+      style={layout ? layoutCss(layout) : ''}
       style:left="{profile.area?.x ?? 0}%"
       style:top="{profile.area?.y ?? 0}%"
       style:width="{profile.area?.w ?? 100}%"
@@ -176,11 +231,16 @@
     >
       {#if showHeader && meta}
         <header
+          class:righted={layout?.textAlign === 'right' && !showCreditLine}
+          class:centered={layout?.textAlign === 'center' && !showCreditLine}
           style:color={h.color}
           style:padding="{profile.layout.padding * 0.35}px {profile.layout.padding}px {profile.layout.padding * 0.25}px"
           style:border-bottom={h.rule ? `2px solid ${h.ruleColor}` : 'none'}
         >
           <div class="id">
+            {#if name}
+              {#key name}<span class="title name" class:enter={unit !== 'none'} style:font-size="{h.numberSize}px">{name}</span>{/key}
+            {:else}
             {#if headerStyle === 'full' && h.showCollection && meta.collectionKey}
               <span class="ckey" style:font-size="{Math.max(h.numberSize * 0.24, h.creditsSize * 0.8)}px">{meta.collectionKey}</span>
             {/if}
@@ -189,6 +249,7 @@
             {/if}
             {#if title && (h.showTitle || meta.number == null || headerStyle === 'title')}
               <span class="title" style:font-size="{meta.number == null || headerStyle === 'title' ? h.numberSize * 0.55 : h.creditsSize * 1.3}px">{title}</span>
+            {/if}
             {/if}
           </div>
           {#if showCreditLine}
@@ -238,6 +299,53 @@
   }
   .shadow {
     text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
+  }
+  .scenewrap {
+    position: absolute;
+    inset: 0;
+  }
+  /* The panel hugs the text and is measured with it, so it always fits. */
+  .inner.boxed {
+    box-sizing: border-box;
+    max-width: 100%;
+    align-self: flex-start;
+    padding: 0.35em 0.6em;
+    background: var(--box);
+    border-radius: var(--box-r);
+  }
+  .inner.boxed.boxcenter { align-self: center; }
+  .inner.boxed.boxright { align-self: flex-end; }
+  .animated .unit {
+    animation: appear var(--anim) var(--ease) var(--d) both;
+  }
+  .idle .lines {
+    animation: idle var(--idle) ease-in-out infinite alternate;
+  }
+  @keyframes idle {
+    to { transform: var(--idle-t); opacity: var(--idle-o); }
+  }
+  .word {
+    display: inline-block;
+  }
+  @keyframes appear {
+    from { opacity: 0; transform: var(--from-t); filter: var(--from-f); }
+    to { opacity: 1; transform: none; filter: none; }
+  }
+  .name {
+    display: inline-block;
+    line-height: 1.2;
+  }
+  .enter {
+    animation: appear var(--anim) var(--ease) both;
+  }
+  header.righted {
+    justify-content: flex-end;
+  }
+  header.centered {
+    justify-content: center;
+  }
+  .title.name, .centered .title {
+    margin-left: 0;
   }
   header {
     display: flex;

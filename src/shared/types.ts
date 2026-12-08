@@ -72,7 +72,7 @@ export interface Profile {
     divider: boolean;
     dividerColor: string;
     align: 'top' | 'center' | 'bottom';
-    textAlign: 'left' | 'center';
+    textAlign: 'left' | 'center' | 'right';
   };
   text: {
     font: string;
@@ -110,6 +110,91 @@ export interface Profile {
   /** Singers' view goes black with Blank. Otherwise it dims and shows a badge. */
   blankWithScreens: boolean;
   missingLanguage: 'fallbackSingle' | 'empty';
+  /** Shows the layout saved on a song. Other displays keep their standard look. */
+  useLayouts: boolean;
+}
+
+export type Move = 'rise' | 'drop' | 'left' | 'right' | 'fade' | 'zoom' | 'shrink' | 'blur' | 'flip' | 'spin';
+
+/** A themed look for a song, drawn on top of a display profile. Size and text area stay with the profile. */
+export interface Layout {
+  id: string;
+  name: string;
+  /** Off is transparent, e.g. over a background from the LED mixer. */
+  background: boolean;
+  colorTop: string;
+  colorBottom: string;
+  textColor: string;
+  secondaryColor: string;
+  font: string;
+  textAlign: 'left' | 'center' | 'right';
+  align: 'top' | 'center' | 'bottom';
+  textAnimation: 'none' | 'all' | 'lines' | 'words' | 'letters';
+  /** 0 uses the display's weight. */
+  weight: number;
+  /** In %, e.g. 145. 0 uses the display's line height. */
+  lineHeight: number;
+  italic: boolean;
+  uppercase: boolean;
+  /** In 1/100 em. */
+  letterSpacing: number;
+  /** In px on the display canvas. */
+  outline: number;
+  outlineColor: string;
+  /** Strength, 0-100. */
+  shadow: number;
+  glow: number;
+  glowColor: string;
+  /** Opacity of a panel behind the text, 0-100. */
+  box: number;
+  boxColor: string;
+  boxRadius: number;
+  animStyle: Move;
+  /** Delay between words in ms. Lines follow 2.6 times slower, letters 4 times faster. */
+  pace: number;
+  /** How long one word or line takes to appear. */
+  animMs: number;
+  /** Travel, zoom or blur of the effect, in %. */
+  animAmount: number;
+  startDelay: number;
+  easing: 'smooth' | 'bounce' | 'soft' | 'even';
+  order: 'forward' | 'reverse' | 'random';
+  /** How a verse leaves before the next one. Blank and a new song always cut. */
+  exitStyle: 'none' | Move;
+  exitMs: number;
+  /** Continuous motion while the text stands. */
+  idle: 'none' | 'breathe' | 'float' | 'sway' | 'pulse';
+  idleMs: number;
+  idleAmount: number;
+  /** Verse note as the header, e.g. the child's name. Only for items without a song number. */
+  nameFromNote: boolean;
+  /** In % of the text size. */
+  nameSize: number;
+  nameColor: string;
+  /** "custom" uses x, y, w, h (% of the screen). Otherwise the display's text area. */
+  place: 'display' | 'custom';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Largest text size in px. 0 uses the display's size. */
+  textSize: number;
+  /** Text starts at or below this % of the screen, e.g. under a garland in the scene. */
+  top: number;
+  /** Changes with the fonts or scene. Live state carries this instead of them. */
+  rev?: string;
+  /** HTML drawn behind the text, in a sandbox without network. */
+  scene?: string;
+  fonts?: TemplateFont[];
+}
+
+export interface TemplateFont {
+  family: string;
+  weight: string;
+  /** CSS unicode-range. Empty covers every letter. */
+  range: string;
+  /** Data URL. */
+  src: string;
 }
 
 export interface AppState {
@@ -124,6 +209,11 @@ export interface AppState {
   notes: Record<string, Record<string, VerseNote>>;
   /** Sung-language overrides per song id, then verse key or "*". */
   sung: Record<string, Record<string, LangCode>>;
+  layouts: Layout[];
+  /** Layout id per song id. Kept off the song so re-imports keep it. */
+  songLayouts: Record<string, string>;
+  /** The operator forced the standard look on every screen. */
+  layoutsOff: boolean;
   /** Text size each display fitted to, in px. */
   fitted?: Record<string, number>;
   /** Marks a line click cycles through. */
