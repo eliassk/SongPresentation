@@ -70,6 +70,50 @@ function validate(ev) {
   ev.layouts = ev.layouts.map(templates.normalize);
 }
 
+const clean = (t) => String(t ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+// Same text: same verse order, and every language both sides have matches line for line.
+function sameText(a, b) {
+  if (stable(a.order) !== stable(b.order)) return false;
+  const common = Object.keys(a.lyrics ?? {}).filter((l) => b.lyrics?.[l]);
+  const lines = (s, l) => stable(Object.fromEntries(Object.entries(s.lyrics[l]).map(([k, v]) => [k, v.map(clean)])));
+  return common.length > 0 && common.every((l) => lines(a, l) === lines(b, l));
+}
+
+/**
+ * Songs typed in by hand get a random id on each computer. A song of the file that is not here by id
+ * takes the id of a song here with the same title and text, so it is not added twice.
+ * Rewrites the file's ids in place. Changes nothing on this computer.
+ */
+function matchByText(ev, listSongs, getSong) {
+  const byTitle = new Map();
+  for (const s of listSongs()) {
+    if (s.medley) continue;
+    for (const t of new Set(Object.values(s.title ?? {}).map(clean))) if (t) byTitle.set(t, [...(byTitle.get(t) ?? []), s]);
+  }
+  const map = new Map();
+  for (const s of ev.songs) {
+    if (s.medley || getSong(s.id)) continue;
+    const titles = new Set(Object.values(s.title).map(clean));
+    const hit = [...titles].flatMap((t) => byTitle.get(t) ?? []).find((x) => sameText(x, s));
+    if (hit) map.set(s.id, hit);
+  }
+  if (!map.size) return;
+  const to = (id) => map.get(id)?.id ?? id;
+  const seen = new Set();
+  // The wording here wins. The file only adds what is missing, e.g. another language.
+  const keepLocal = (s) => {
+    const here = map.get(s.id);
+    return here ? { ...s, title: { ...s.title, ...here.title }, lyrics: { ...s.lyrics, ...here.lyrics } } : s;
+  };
+  ev.songs = ev.songs
+    .map(keepLocal)
+    .map((s) => ({ ...s, id: to(s.id), ...(s.medley ? { medley: s.medley.map((p) => ({ ...p, songId: to(p.songId) })) } : {}) }))
+    .filter((s) => !seen.has(s.id) && seen.add(s.id));
+  ev.setlist.ids = ev.setlist.ids.map(to);
+  for (const k of ['disabled', 'notes', 'sung', 'songLayouts']) ev[k] = Object.fromEntries(Object.entries(ev[k]).map(([id, v]) => [to(id), v]));
+}
+
 /** Compares the file with this computer. Changes nothing. */
 function plan(ev, state, getSong) {
   const added = [];
@@ -122,4 +166,4 @@ function apply(ev, { replace, open }, state, getSong, saveSong, newId) {
   return { name };
 }
 
-module.exports = { build, validate, plan, apply };
+module.exports = { build, validate, matchByText, plan, apply };

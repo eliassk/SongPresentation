@@ -510,6 +510,7 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     if (route !== 'check' && route !== 'import') return sendJson(res, 404, { error: 'not found' });
     try {
       events.validate(body.event);
+      events.matchByText(body.event, db.listSongs, db.getSong);
     } catch (e) {
       return sendJson(res, e.status ?? 500, { error: e.message });
     }

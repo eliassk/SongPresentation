@@ -114,7 +114,7 @@ Songs tab → **Sign in to SongTreasures** → pick collections and languages �
 2. Send the `.songevent.json` file to the person running the screens.
 3. They click **Import event** in their Live tab.
 
-The file holds the songs, medleys, notes, skipped verses, sung languages and LED templates. Displays stay as they are on each computer. Importing a newer file of the same event updates its setlist. Both computers MUST run a version with this feature. SongTreasures songs in the file MUST stay within the church's licence.
+The file holds the songs, medleys, notes, skipped verses, sung languages and LED templates. Displays stay as they are on each computer. Importing a newer file of the same event updates its setlist. A song already on the other computer is found by its ID, or by the same title and text (ignoring spaces), so it is not added twice; its wording there is kept. Songs with the same title but different text are added as new. Both computers MUST run a version with this feature. SongTreasures songs in the file MUST stay within the church's licence.
 
 ## LED templates and poems
 
