@@ -17,6 +17,9 @@ SongPresentation runs song lyrics for a bilingual church congregation (Polish an
 - Familiar over clever: the operator UI follows the SongTreasures look the team already knows (light, warm grey, gold accent).
 - Offline in the hall: fonts and songs are local. SongTreasures is only needed to import or check for updates.
 - Every display is a profile the operator can tune live, without restarting anything.
+- Originals stay original: a change for a feast is a version of the song, picked per event.
+- A standard meeting uses one language. More are chosen per event.
+- The operator window is often narrow, with another app beside it. It MUST work from 480 px.
 
 ## Out of scope (for now)
 

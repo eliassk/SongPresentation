@@ -30,7 +30,7 @@ function lanIps() {
 
 // Keep in sync with src/shared/slides.ts.
 function slideKeys(song) {
-  if (!song) return [];
+  if (!song?.order) return [];
   return song.order.filter((k) => Object.values(song.lyrics).some((l) => l[k]?.length));
 }
 
@@ -83,7 +83,13 @@ function songSummary(s) {
     collection: s.collection ?? '',
     collectionKey: s.collectionKey ?? s.collection ?? '',
     title: s.title,
-    medley: !!s.medley,
+    medley: s.medley?.length ?? 0,
+    source: s.source ?? '',
+    versionOf: s.versionOf ?? null,
+    versionName: s.versionName ?? '',
+    header: s.header ?? 'full',
+    languages: Object.keys(s.lyrics ?? {}).filter((l) => Object.values(s.lyrics[l]).some((v) => v.length)),
+    slides: slideKeys(s).length,
     search: [s.number, s.collection, ...titles, ...firstLines].join(' ').toLowerCase(),
   };
 }
@@ -164,16 +170,64 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
   // Text size each display fitted to. Reported by the displays, not saved.
   const fitted = {};
 
+  // How many browsers show each display right now.
+  function connected() {
+    const out = {};
+    for (const c of clients) if (c.display) out[c.display] = (out[c.display] ?? 0) + 1;
+    return out;
+  }
+
+  // A version belongs to its original. Without the original it stands on its own.
+  const rootId = (id) => {
+    const v = db.getSong(id)?.versionOf;
+    return v && db.getSong(v) ? v : id;
+  };
+  const currentEvent = () => state.events.find((e) => e.id === state.eventId) ?? null;
+  // Keep in sync with placeIn in src/shared/slides.ts.
+  const placeIn = (ids, id) => (ids.includes(id) ? ids.indexOf(id) : ids.findIndex((x) => rootId(x) === rootId(id)));
+  // The open event decides which version of a song is shown.
+  const inEvent = (id) => currentEvent()?.ids.find((x) => rootId(x) === rootId(id)) ?? id;
+
+  // The first audience display shows every language of the event, the others show the first one.
+  function applyEventLanguages(ev) {
+    const main = state.profiles.find((p) => p.mode !== 'confidence');
+    for (const p of state.profiles) {
+      const own = (ev.screens?.[p.id] ?? []).filter((l) => ev.languages.includes(l));
+      p.languages = own.length ? own : p === main ? [...ev.languages] : ev.languages.slice(0, 1);
+    }
+  }
+  // A screen keeps its choice when the languages of the event change.
+  function keepScreens(ev, before) {
+    // With one language there was nothing to choose.
+    if (before.length < 2) return {};
+    const main = state.profiles.find((p) => p.mode !== 'confidence')?.id;
+    const added = ev.languages.filter((l) => !before.includes(l));
+    const out = {};
+    for (const [id, own] of Object.entries(ev.screens ?? {})) {
+      const kept = own.filter((l) => ev.languages.includes(l));
+      // The main screen showed every language, so it shows the new one too.
+      if (id === main && before.every((l) => own.includes(l))) kept.push(...added);
+      if (kept.length) out[id] = kept;
+    }
+    return out;
+  }
+  const cleanIds = (ids) => [...new Set((Array.isArray(ids) ? ids : []).filter((id) => db.getSong(id)))];
+  const cleanLanguages = (codes) => {
+    const known = (Array.isArray(codes) ? codes : []).filter((c) => state.languages.some((l) => l.code === c));
+    return known.length ? [...new Set(known)] : [state.languages[0].code];
+  };
+
   const fullState = () => ({
     ...state,
     layouts: state.layouts.map(templates.slim),
     fitted,
+    connected: connected(),
     liveSong: liveSong(),
     songsVersion,
     importStatus,
     stImport: state.stImport ?? null,
-    stSession: { ...stSession, available: !!stToken && hasStSongs() },
-    server: { port, ips: lanIps(), hostname: os.hostname() },
+    stSession: { ...stSession, available: !!stToken && hasStSongs(), canSignIn: !!getSongTreasuresToken, signedIn: !!stToken },
+    server: { port, ips: lanIps(), hostname: os.hostname(), version: require('../package.json').version },
   });
 
   // Sung-language overrides travel on the song so every display reads them the same way.
@@ -197,11 +251,30 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
   function collectionSongs(collectionKey) {
     return db
       .listSongs()
-      .filter((s) => (s.collectionKey ?? s.collection) === collectionKey)
+      .filter((s) => rootId(s.id) === s.id && (s.collectionKey ?? s.collection) === collectionKey)
       .sort((a, b) => (a.number ?? 1e9) - (b.number ?? 1e9));
   }
 
+  // A note key is a verse key ("c": every refrain) or "<verse key>#<n>" (only its n-th time).
+  // Both MUST NOT exist for one verse, so a shared note is copied to each place first.
+  function splitNote(songId, base) {
+    const song = state.notes[songId];
+    if (!song?.[base]) return;
+    const times = slideKeys(getSong(songId)).filter((k) => k === base).length || 1;
+    for (let n = 1; n <= times; n++) song[`${base}#${n}`] ??= structuredClone(song[base]);
+    delete song[base];
+  }
+  function joinNotes(songId, base, keep) {
+    const song = state.notes[songId];
+    if (!song) return;
+    if (song[keep]) song[base] = song[keep];
+    for (const k of Object.keys(song)) if (k.startsWith(base + '#')) delete song[k];
+    pruneNotes(songId, base);
+  }
   function annotation(songId, key) {
+    const [base, n] = String(key).split('#');
+    if (n) splitNote(songId, base);
+    else joinNotes(songId, base, `${base}#1`);
     const song = (state.notes[songId] ??= {});
     const v = (song[key] ??= { text: '', marks: {} });
     v.marks ??= {};
@@ -219,6 +292,8 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       stFollow(code);
     },
     setLive({ songId, slideIndex = 0 }) {
+      // A deleted song MUST NOT empty the screens.
+      if (!db.getSong(songId)) return false;
       const on = enabledIndices(songId);
       const target = on.find((i) => i >= slideIndex) ?? on[on.length - 1] ?? 0;
       state.live = { songId, slideIndex: target, blank: false };
@@ -234,26 +309,30 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       off.has(index) ? off.delete(index) : off.add(index);
       state.disabled[songId] = [...off].sort((a, b) => a - b);
       if (!state.disabled[songId].length) delete state.disabled[songId];
-      if (state.live.songId === songId && off.has(state.live.slideIndex)) actions.setLive({ songId, slideIndex: state.live.slideIndex });
+      if (state.live.songId !== songId || !off.has(state.live.slideIndex)) return;
+      // Skipping the live verse moves on, but MUST NOT undo Blank.
+      const { blank } = state.live;
+      actions.setLive({ songId, slideIndex: state.live.slideIndex });
+      state.live.blank = blank;
     },
     setAllVerses({ songId, enabled }) {
       if (enabled) delete state.disabled[songId];
       else state.disabled[songId] = [...Array(Math.max(0, slideKeys(getSong(songId)).length - 1)).keys()].map((i) => i + 1);
     },
     songStep({ delta }) {
-      const cur = getSong(state.live.songId);
+      const cur = db.getSong(rootId(state.live.songId));
       if (!cur) return;
       const list = collectionSongs(cur.collectionKey ?? cur.collection);
       const i = list.findIndex((s) => s.id === cur.id);
       const next = list[i + delta];
-      if (next) actions.setLive({ songId: next.id });
+      if (next) actions.setLive({ songId: inEvent(next.id) });
     },
     goNumber({ collectionKey, number }) {
       const key = String(collectionKey ?? '').toLowerCase();
       const song = db
         .listSongs()
-        .find((s) => String(s.collectionKey ?? s.collection ?? '').toLowerCase() === key && String(s.number) === String(number));
-      if (song) actions.setLive({ songId: song.id });
+        .find((s) => rootId(s.id) === s.id && String(s.collectionKey ?? s.collection ?? '').toLowerCase() === key && String(s.number) === String(number));
+      if (song) actions.setLive({ songId: inEvent(song.id) });
     },
     blank({ value }) {
       state.live.blank = value ?? !state.live.blank;
@@ -261,29 +340,43 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     clear() {
       state.live = { songId: null, slideIndex: 0, blank: false };
     },
-    setlist({ ids }) {
-      state.setlist = ids;
+    // The client picks the id, so it can open the new event at once.
+    eventCreate({ id, name, date, languages, ids }) {
+      if (typeof id !== 'string' || !id || state.events.some((e) => e.id === id)) return false;
+      const ev = { id, name: '', date: '', languages: cleanLanguages(languages), screens: {}, ids: cleanIds(ids) };
+      state.events.unshift(ev);
+      actions.eventUpdate({ id, name, date });
     },
-    setlistSave({ name }) {
-      const n = String(name || '').trim() || new Date().toISOString().slice(0, 10);
-      const existing = state.savedSetlists.find((x) => x.name === n);
-      if (existing) existing.ids = [...state.setlist];
-      else state.savedSetlists.unshift({ id: crypto.randomBytes(4).toString('hex'), name: n, ids: [...state.setlist] });
-      state.setlistName = n;
-    },
-    setlistLoad({ id }) {
-      const x = state.savedSetlists.find((s) => s.id === id);
-      if (!x) return;
-      state.setlist = x.ids.filter((sid) => getSong(sid));
-      state.setlistName = x.name;
-    },
-    setlistDelete({ id }) {
-      const x = state.savedSetlists.find((s) => s.id === id);
-      state.savedSetlists = state.savedSetlists.filter((s) => s.id !== id);
-      if (x && x.name === state.setlistName) {
-        state.setlist = [];
-        state.setlistName = '';
+    eventUpdate({ id, name, date, languages, screens, ids }) {
+      const ev = state.events.find((e) => e.id === id);
+      if (!ev) return false;
+      if (name !== undefined) ev.name = String(name).trim();
+      if (date !== undefined) ev.date = /^\d{4}-\d\d-\d\d$/.test(date) ? date : '';
+      if (ids !== undefined) ev.ids = cleanIds(ids);
+      if (languages !== undefined) {
+        const before = ev.languages;
+        ev.languages = cleanLanguages(languages);
+        ev.screens = keepScreens(ev, before);
       }
+      if (screens !== undefined) ev.screens = { ...ev.screens, ...screens };
+      if (ev.id === state.eventId && (languages !== undefined || screens !== undefined)) applyEventLanguages(ev);
+    },
+    // Empty id closes the event. A meeting without one uses the default language on every screen.
+    eventOpen({ id }) {
+      if (!id) {
+        if (!state.eventId) return false;
+        state.eventId = null;
+        for (const p of state.profiles) p.languages = [state.languages[0].code];
+        return;
+      }
+      const ev = state.events.find((e) => e.id === id);
+      if (!ev) return false;
+      state.eventId = id;
+      applyEventLanguages(ev);
+    },
+    eventDelete({ id }) {
+      state.events = state.events.filter((e) => e.id !== id);
+      if (state.eventId === id) state.eventId = null;
     },
     // Annotations live in state, never on the song, so imports MUST NOT overwrite them.
     noteSet({ songId, key, text }) {
@@ -306,6 +399,21 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     },
     markPresetsSet({ marks }) {
       if (Array.isArray(marks)) state.markPresets = [...new Set(marks.map((m) => String(m).trim()).filter(Boolean))];
+    },
+    // "all" uses the note at "keep" for every place the verse is sung. Otherwise each place gets its own copy.
+    noteScope({ songId, key, all, keep }) {
+      if (all) joinNotes(songId, key, keep);
+      else splitNote(songId, key);
+    },
+    // Empty versionOf makes the song stand on its own again.
+    songLink({ songId, versionOf, name }) {
+      const song = db.getSong(songId);
+      const to = versionOf ? rootId(versionOf) : null;
+      if (!song || song.medley || song.source === 'songtreasures' || to === songId) return false;
+      if (to && db.listSongs().some((s) => s.versionOf === songId)) return false;
+      const { versionOf: _, versionName: __, ...rest } = song;
+      db.saveSong(to ? { ...rest, versionOf: to, versionName: String(name ?? '').trim() } : rest);
+      songsVersion++;
     },
     // key "*" sets the language for the whole song. A verse key overrides it. Empty lang clears.
     sungSet({ songId, key, lang }) {
@@ -337,28 +445,26 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       state.layouts = state.layouts.filter((l) => l.id !== id);
       for (const [songId, l] of Object.entries(state.songLayouts)) if (l === id) delete state.songLayouts[songId];
     },
-    setlistRename({ name }) {
-      state.setlistName = String(name ?? '');
-    },
-    setlistNew() {
-      state.setlist = [];
-      state.setlistName = '';
-    },
-    setlistStep({ delta }) {
-      if (!state.setlist.length) return;
-      const i = state.setlist.indexOf(state.live.songId);
-      const next = i === -1 ? 0 : Math.max(0, Math.min(i + delta, state.setlist.length - 1));
-      actions.setLive({ songId: state.setlist[next] });
+    eventStep({ delta }) {
+      const ids = (currentEvent()?.ids ?? []).filter((id) => db.getSong(id));
+      if (!ids.length) return;
+      const i = placeIn(ids, state.live.songId);
+      const next = i === -1 ? 0 : Math.max(0, Math.min(i + delta, ids.length - 1));
+      actions.setLive({ songId: ids[next] });
     },
     profileUpdate({ profile }) {
       const i = state.profiles.findIndex((p) => p.id === profile.id);
-      if (i !== -1) state.profiles[i] = profile;
+      if (i === -1) return false;
+      const languages = profile.languages?.length ? profile.languages : state.profiles[i].languages;
+      state.profiles[i] = { ...profile, languages: state.profiles[i].languages };
+      if (languages.join() !== state.profiles[i].languages.join()) return actions.profileLanguages({ id: profile.id, languages });
     },
-    profileAdd({ fromId }) {
+    profileAdd({ fromId, id, name }) {
       const src = state.profiles.find((p) => p.id === fromId) ?? defaults.baseProfile({});
       const copy = structuredClone(src);
-      copy.id = 'display-' + crypto.randomBytes(3).toString('hex');
-      copy.name = src.name + ' (copy)';
+      const taken = !id || state.profiles.some((p) => p.id === id);
+      copy.id = taken ? 'display-' + crypto.randomBytes(3).toString('hex') : id;
+      copy.name = String(name || src.name + ' (2)');
       state.profiles.push(copy);
     },
     profileDelete({ id }) {
@@ -368,11 +474,15 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       const i = state.profiles.findIndex((x) => x.id === id);
       if (i === -1) return;
       const def = defaults.state().profiles.find((x) => x.id === id) ?? defaults.baseProfile({ id, name: state.profiles[i].name });
-      state.profiles[i] = { ...def, name: state.profiles[i].name };
+      // Languages belong to the event, not to the look.
+      state.profiles[i] = { ...def, name: state.profiles[i].name, languages: state.profiles[i].languages };
     },
     profileLanguages({ id, languages }) {
       const p = state.profiles.find((x) => x.id === id);
-      if (p && Array.isArray(languages) && languages.length) p.languages = languages;
+      if (!p || !Array.isArray(languages) || !languages.length) return false;
+      p.languages = languages;
+      const ev = currentEvent();
+      if (ev && languages.every((l) => ev.languages.includes(l))) ev.screens = { ...ev.screens, [id]: languages };
     },
     fontStep({ id, delta }) {
       const p = state.profiles.find((x) => x.id === id);
@@ -397,7 +507,7 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       fitted[id] = size;
     },
     languagesSet({ languages }) {
-      state.languages = languages;
+      if (Array.isArray(languages) && languages.length) state.languages = languages;
     },
   };
 
@@ -427,10 +537,11 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       .then((r) => {
         const message = known
           ? r.imported
-            ? `Updated ${r.imported - r.added} songs, added ${r.added} new. ${r.unchanged} unchanged.`
-            : `Everything is up to date (${r.unchanged} songs).`
-          : `Imported ${r.imported} of ${r.total} songs.`;
-        importStatus = { running: false, done: r.total, total: r.total, message, error: '' };
+            ? 'Updated: {changed}. New: {added}. Unchanged: {same}.'
+            : 'Everything is up to date.'
+          : 'Downloaded songs: {count} of {total}.';
+        const vars = { changed: r.imported - r.added, added: r.added, same: r.unchanged, count: r.imported, total: r.total };
+        importStatus = { running: false, done: r.total, total: r.total, message, vars, error: '' };
         if (state.stImport) state.stImport.lastSync = new Date().toISOString();
         db.saveState();
       })
@@ -500,12 +611,9 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     const route = url.pathname.replace('/api/event/', '');
     const body = await readBody(req);
     if (route === 'export') {
-      // Saved first, so the file carries a setlist id and a later import updates the same setlist.
-      actions.setlistSave({ name: body.name });
-      db.saveState();
-      broadcast();
-      const setlist = state.savedSetlists.find((x) => x.name === state.setlistName);
-      return sendJson(res, 200, events.build({ setlist, state, getSong: db.getSong }));
+      const event = state.events.find((x) => x.id === body.id);
+      if (!event) return sendJson(res, 404, { error: 'not found' });
+      return sendJson(res, 200, events.build({ event, state, getSong: db.getSong }));
     }
     if (route !== 'check' && route !== 'import') return sendJson(res, 404, { error: 'not found' });
     try {
@@ -525,6 +633,7 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       });
     }
     const result = events.apply(body.event, body, state, db.getSong, db.saveSong, () => crypto.randomBytes(4).toString('hex'));
+    if (result.id === state.eventId) applyEventLanguages(currentEvent());
     // A replaced live song MAY have fewer verses now.
     const last = slideKeys(getSong(state.live.songId)).length - 1;
     state.live.slideIndex = Math.max(0, Math.min(state.live.slideIndex, last));
@@ -567,21 +676,46 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       const s = getSong(id);
       return s ? sendJson(res, 200, s) : sendJson(res, 404, { error: 'not found' });
     }
+    // A version starts as a full copy, with its notes, skipped verses and LED look.
+    if (req.method === 'POST' && id?.endsWith('/version')) {
+      const from = db.getSong(id.slice(0, -'/version'.length));
+      if (!from || from.medley) return sendJson(res, 404, { error: 'not found' });
+      const { name } = await readBody(req);
+      const { source: _, remoteUpdatedAt: __, ...copy } = structuredClone(from);
+      const song = { ...copy, id: 'local-' + crypto.randomBytes(4).toString('hex'), versionOf: rootId(from.id), versionName: String(name ?? '').trim() };
+      db.saveSong(song);
+      for (const k of ['notes', 'disabled', 'sung', 'songLayouts']) if (state[k][from.id]) state[k][song.id] = structuredClone(state[k][from.id]);
+      songsVersion++;
+      db.saveState();
+      broadcast();
+      return sendJson(res, 200, song);
+    }
     if (req.method === 'POST' && !id) {
       const song = await readBody(req);
+      const prev = song.id ? db.getSong(song.id) : null;
+      if (prev?.source === 'songtreasures') return sendJson(res, 403, { error: 'The original text is locked. Make your own version instead.' });
+      // Skipped verses are stored by position, so they MUST reset when the order changes.
+      if (prev && !song.medley && JSON.stringify(prev.order) !== JSON.stringify(song.order)) delete state.disabled[song.id];
       // Derived fields MUST NOT be stored on a medley.
       if (song.medley) for (const k of ['order', 'lyrics', 'parts', 'sung']) delete song[k];
       if (!song.id) song.id = 'local-' + crypto.randomBytes(4).toString('hex');
       db.saveSong(song);
+      // A shorter live song MUST NOT leave the position past its end.
+      if (state.live.songId === song.id) state.live.slideIndex = Math.max(0, Math.min(state.live.slideIndex, slideKeys(getSong(song.id)).length - 1));
+      songsVersion++;
+      db.saveState();
       broadcast();
       return sendJson(res, 200, song);
     }
     if (req.method === 'DELETE' && id) {
+      // Events fall back to the original of a deleted version.
+      const root = rootId(id);
+      for (const ev of state.events) ev.ids = [...new Set(ev.ids.map((x) => (x === id ? root : x)))].filter((x) => x !== id);
+      for (const s of db.listSongs()) if (s.versionOf === id) { const { versionOf: _, versionName: __, ...rest } = s; db.saveSong(rest); }
       db.deleteSong(id);
-      delete state.sung[id];
-      delete state.songLayouts[id];
-      state.setlist = state.setlist.filter((x) => x !== id);
+      for (const k of ['sung', 'songLayouts', 'notes', 'disabled']) delete state[k][id];
       if (state.live.songId === id) actions.clear();
+      songsVersion++;
       db.saveState();
       broadcast();
       return sendJson(res, 200, { ok: true });
@@ -589,23 +723,25 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     return sendJson(res, 405, { error: 'method not allowed' });
   }
 
-  // Printable setlist for musicians. Opens in the system browser.
-  function servePrint(res) {
+  // Printable event for musicians. Opens in the system browser.
+  function servePrint(res, id) {
+    const ev = state.events.find((e) => e.id === id) ?? currentEvent();
+    const name = ev?.name || ev?.date || 'SongPresentation';
     const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     const langs = state.languages.map((l) => l.code);
-    const rows = state.setlist
+    const rows = (ev?.ids ?? [])
       .map((id) => getSong(id))
       .filter(Boolean)
       .map((s, i) => {
         const titles = langs.map((l) => s.title?.[l]).filter(Boolean);
         const parts = (s.parts ?? []).filter(Boolean).map((p) => `${esc(p.collectionKey ?? '')} ${esc(p.number ?? '')} ${esc(langs.map((l) => p.title?.[l]).find(Boolean) ?? '')}${p.key ? ` (${esc(p.key)})` : ''}`);
         const sub = parts.length ? `<br><span>${parts.join(' → ')}</span>` : titles[1] ? `<br><span>${esc(titles[1])}</span>` : '';
-        return `<tr><td class="i">${i + 1}</td><td class="c">${esc(s.collectionKey)} ${esc(s.number ?? '')}</td><td><b>${esc(titles[0] ?? '')}</b>${sub}</td><td class="k">${esc(s.key ?? '')}</td></tr>`;
+        return `<tr><td class="i">${i + 1}</td><td class="c">${esc(s.collectionKey)} ${esc(s.number ?? '')}</td><td><b>${esc(titles[0] ?? '')}</b>${s.versionName ? ` <span>(${esc(s.versionName)})</span>` : ''}${sub}</td><td class="k">${esc(s.key ?? '')}</td></tr>`;
       })
       .join('');
-    const html = `<!doctype html><meta charset="utf-8"><title>${esc(state.setlistName || 'Setlist')}</title>
+    const html = `<!doctype html><meta charset="utf-8"><title>${esc(name)}</title>
 <style>body{font:15px/1.4 system-ui,sans-serif;margin:40px;color:#1d1c1a}h1{font-size:22px;margin:0 0 16px}table{border-collapse:collapse;width:100%}td{padding:10px 8px;border-bottom:1px solid #ddd;vertical-align:top}.i,.k{width:2em;color:#777}.c{width:6em;color:#8a6a32;font-weight:600}span{color:#777}@media print{body{margin:16mm}}</style>
-<h1>${esc(state.setlistName || 'Setlist')}</h1><table>${rows || '<tr><td>Empty setlist</td></tr>'}</table><script>print()</script>`;
+<h1>${esc(name)}</h1><table>${rows || ''}</table><script>print()</script>`;
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
   }
@@ -639,7 +775,7 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
     const url = new URL(req.url, 'http://x');
     try {
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
-      if (url.pathname === '/print/setlist') return servePrint(res);
+      if (url.pathname === '/print/event' || url.pathname === '/print/setlist') return servePrint(res, url.searchParams.get('id'));
       serveStatic(res, url.pathname);
     } catch (e) {
       sendJson(res, 500, { error: String(e.message ?? e) });
@@ -655,7 +791,10 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
   wss.on('connection', (ws) => {
     clients.add(ws);
     ws.send(JSON.stringify({ type: 'state', state: fullState() }));
-    ws.on('close', () => clients.delete(ws));
+    ws.on('close', () => {
+      clients.delete(ws);
+      if (ws.display) broadcast();
+    });
     ws.on('message', (raw) => {
       let msg;
       try {
@@ -663,7 +802,12 @@ function startServer({ port, dataDir, distDir, getSongTreasuresToken = null }) {
       } catch {
         return;
       }
-      const fn = actions[msg.type];
+      // A display page tells which display it shows.
+      if (msg.type === 'hello') {
+        ws.display = String(msg.display ?? '');
+        return broadcast();
+      }
+      const fn = Object.hasOwn(actions, msg.type) ? actions[msg.type] : null;
       if (!fn) return;
       if (fn(msg) === false) return;
       db.saveState();

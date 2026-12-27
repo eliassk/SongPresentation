@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../shared/i18n.svelte';
   import { connect } from '../shared/ws';
-  import { slideKeys, verseLabel } from '../shared/slides';
+  import { slideKeys, verseLabel, noteAt, isReference, currentEvent, placeIn } from '../shared/slides';
   import type { AppState, SongSummary } from '../shared/types';
 
   let st = $state<AppState | null>(null);
@@ -30,10 +30,13 @@
   const lines = (k: string | undefined) => (song && k ? (song.lyrics[lang]?.[k] ?? Object.values(song.lyrics).find((l) => l[k])?.[k] ?? []) : []);
   const title = (id: string) => {
     const s = songs.find((x) => x.id === id);
-    return s ? `${s.collectionKey} ${s.number ?? ''} · ${s.title[lang] ?? Object.values(s.title)[0] ?? ''}` : id;
+    return s ? [s.number == null ? '' : `${s.collectionKey} ${s.number}`, s.title[lang] ?? Object.values(s.title)[0]].filter(Boolean).join(' · ') : id;
   };
 
-  let notes = $derived(song ? (st?.notes?.[song.id] ?? {}) : {});
+  let note = $derived(song ? noteAt(st?.notes?.[song.id], keys, idx) : undefined);
+  let event = $derived(currentEvent(st));
+  const rootId = (id: string) => songs.find((s) => s.id === id)?.versionOf || id;
+  let liveAt = $derived(placeIn(event?.ids ?? [], st?.live.songId ?? null, rootId));
   let numberBox = $state('');
   function go(e: Event) {
     e.preventDefault();
@@ -54,8 +57,8 @@
 
   <section class="now" class:blank={st?.live.blank}>
     {#if st?.live.blank}<div class="tag">{t("Blanked")}</div>{/if}
-    {#if notes[keys[idx]]?.text}<div class="note">{notes[keys[idx]].text}</div>{/if}
-    {#each lines(keys[idx]) as l, n}<div>{#if notes[keys[idx]]?.marks?.[n]}<span class="mark">{notes[keys[idx]].marks[n]}</span>{/if}{l}</div>{:else}<div class="muted">{t("Pick a song below.")}</div>{/each}
+    {#if note?.text}<div class="note">{note.text}</div>{/if}
+    {#each lines(keys[idx]) as l, n}<div class:ref={isReference(lines(keys[idx]), n)}>{#if note?.marks?.[n]}<span class="mark">{note.marks[n]}</span>{/if}{l}</div>{:else}<div class="muted">{t("Pick a song below.")}</div>{/each}
   </section>
 
   {#if nextIdx !== -1}
@@ -78,15 +81,15 @@
   </div>
 
   {#if st && (st.layoutsOff || st.songLayouts[st.live.songId ?? ''])}
-    <button onclick={() => link.send('layoutsOff', {})}>{st.layoutsOff ? t('Back to song templates') : t('Switch to standard template')}</button>
+    <button onclick={() => link.send('layoutsOff', {})}>{st.layoutsOff ? t('Switch LED looks on') : t('Switch LED looks off')}</button>
   {/if}
 
-  {#if st?.setlist.length}
-    <h2>{st.setlistName || t('Setlist')}</h2>
+  {#if event?.ids.length}
+    <h2>{event.name || t('Event')}</h2>
     <ul>
-      {#each st.setlist as id (id)}
+      {#each event.ids as id, i (id)}
         <li>
-          <button class:live={st.live.songId === id} onclick={() => link.send('setLive', { songId: id })}>{title(id)}</button>
+          <button class:live={i === liveAt} onclick={() => link.send('setLive', { songId: id })}>{title(id)}</button>
         </li>
       {/each}
     </ul>
@@ -120,6 +123,7 @@
   .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #cfcfcf; margin-bottom: 4px; }
   .muted { color: #8f897f; }
+  .ref { font-size: 14px; color: #a9a397; }
   .note { font-size: 14px; font-style: italic; color: #cfcfcf; margin-bottom: 6px; }
   .mark { font-size: 11px; font-weight: 700; text-transform: uppercase; background: #cfcfcf; color: #1f1e1b; border-radius: 4px; padding: 1px 5px; margin-right: 8px; vertical-align: 2px; }
   .transport { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }

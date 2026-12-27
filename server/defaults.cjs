@@ -60,10 +60,10 @@ const profiles = () => [
   // The LED wall reaches the floor. Text stays in the upper part, readable above the stage.
   baseProfile({
     id: 'led-wall',
-    name: 'LED wall (PL | NO)',
+    name: 'LED wall',
     width: 2048,
     height: 1024,
-    languages: ['pl', 'no'],
+    languages: ['pl'],
     area: { x: 5, y: 4, w: 90, h: 60 },
     useLayouts: true,
   }),
@@ -80,7 +80,7 @@ const profiles = () => [
 ];
 
 const confidenceProfile = () =>
-  baseProfile({ id: 'confidence', name: 'Stage confidence (singers)', mode: 'confidence', languages: ['pl'] });
+  baseProfile({ id: 'confidence', name: 'Singers', mode: 'confidence', languages: ['pl'], showNotes: true });
 
 const languages = () => [
   { code: 'pl', name: 'Polski' },
@@ -89,9 +89,8 @@ const languages = () => [
 
 const state = () => ({
   live: { songId: null, slideIndex: 0, blank: false },
-  setlist: [],
-  setlistName: '',
-  savedSetlists: [],
+  events: [],
+  eventId: null,
   disabled: {},
   notes: {},
   sung: {},

@@ -1,4 +1,5 @@
-// Event file: a setlist with everything needed to show it on another computer.
+// Event file: an event with everything needed to show it on another computer.
+// The key "setlist" is kept, so older versions of the app can still open the file.
 const templates = require('./templates.cjs');
 
 const FORMAT = 'songpresentation-event';
@@ -13,7 +14,7 @@ function stable(v) {
 }
 
 // What the audience sees. Import bookkeeping such as remoteUpdatedAt does not make a song different.
-const SHOWN = ['title', 'number', 'collection', 'collectionKey', 'author', 'year', 'composer', 'copyright', 'key', 'order', 'lyrics', 'medley'];
+const SHOWN = ['title', 'number', 'collection', 'collectionKey', 'author', 'year', 'composer', 'copyright', 'key', 'order', 'lyrics', 'medley', 'versionName'];
 const shown = (s) => stable([...SHOWN.map((k) => s[k]), s.header ?? 'full']);
 
 // The event version wins, but languages that exist only on this computer MUST survive.
@@ -24,7 +25,7 @@ function mergeSong(local, song) {
   return out;
 }
 
-function build({ setlist, state, getSong }) {
+function build({ event, state, getSong }) {
   const songs = new Map();
   const add = (id) => {
     const s = getSong(id);
@@ -32,17 +33,17 @@ function build({ setlist, state, getSong }) {
     songs.set(id, s);
     for (const p of s.medley ?? []) add(p.songId);
   };
-  setlist.ids.forEach(add);
+  event.ids.forEach(add);
   const ids = [...songs.keys()];
   const pick = (map) => Object.fromEntries(ids.filter((id) => map[id]).map((id) => [id, map[id]]));
   const songLayouts = pick(state.songLayouts);
   const used = new Set(Object.values(songLayouts));
-  const codes = new Set([...songs.values()].flatMap((s) => Object.keys(s.lyrics ?? {})));
+  const codes = new Set([...event.languages, ...[...songs.values()].flatMap((s) => Object.keys(s.lyrics ?? {}))]);
   return {
     format: FORMAT,
     version: VERSION,
     exportedAt: new Date().toISOString(),
-    setlist: { id: setlist.id, name: setlist.name, ids: setlist.ids.filter((id) => songs.has(id)) },
+    setlist: { ...event, ids: event.ids.filter((id) => songs.has(id)) },
     songs: [...songs.values()],
     disabled: pick(state.disabled),
     notes: pick(state.notes),
@@ -67,6 +68,11 @@ function validate(ev) {
     Array.isArray(ev.layouts) && ev.layouts.every((l) => typeof l?.id === 'string' && typeof l.name === 'string') &&
     Array.isArray(ev.languages) && ev.languages.every((l) => typeof l?.code === 'string');
   if (!ok) throw bad('The event file is damaged.');
+  // Files from before 0.9 carry no date or languages.
+  const e = ev.setlist;
+  e.date = /^\d{4}-\d\d-\d\d$/.test(e.date) ? e.date : '';
+  e.languages = Array.isArray(e.languages) ? e.languages.filter((c) => typeof c === 'string') : [];
+  e.screens = isObj(e.screens) ? Object.fromEntries(Object.entries(e.screens).filter(([, v]) => Array.isArray(v))) : {};
   ev.layouts = ev.layouts.map(templates.normalize);
 }
 
@@ -83,6 +89,7 @@ function sameText(a, b) {
 /**
  * Songs typed in by hand get a random id on each computer. A song of the file that is not here by id
  * takes the id of a song here with the same title and text, so it is not added twice.
+ * A version never takes the place of an original, even with the same text.
  * Rewrites the file's ids in place. Changes nothing on this computer.
  */
 function matchByText(ev, listSongs, getSong) {
@@ -95,7 +102,7 @@ function matchByText(ev, listSongs, getSong) {
   for (const s of ev.songs) {
     if (s.medley || getSong(s.id)) continue;
     const titles = new Set(Object.values(s.title).map(clean));
-    const hit = [...titles].flatMap((t) => byTitle.get(t) ?? []).find((x) => sameText(x, s));
+    const hit = [...titles].flatMap((t) => byTitle.get(t) ?? []).find((x) => !!x.versionOf === !!s.versionOf && sameText(x, s));
     if (hit) map.set(s.id, hit);
   }
   if (!map.size) return;
@@ -108,7 +115,7 @@ function matchByText(ev, listSongs, getSong) {
   };
   ev.songs = ev.songs
     .map(keepLocal)
-    .map((s) => ({ ...s, id: to(s.id), ...(s.medley ? { medley: s.medley.map((p) => ({ ...p, songId: to(p.songId) })) } : {}) }))
+    .map((s) => ({ ...s, id: to(s.id), ...(s.versionOf ? { versionOf: to(s.versionOf) } : {}), ...(s.medley ? { medley: s.medley.map((p) => ({ ...p, songId: to(p.songId) })) } : {}) }))
     .filter((s) => !seen.has(s.id) && seen.add(s.id));
   ev.setlist.ids = ev.setlist.ids.map(to);
   for (const k of ['disabled', 'notes', 'sung', 'songLayouts']) ev[k] = Object.fromEntries(Object.entries(ev[k]).map(([id, v]) => [to(id), v]));
@@ -134,7 +141,7 @@ function plan(ev, state, getSong) {
 }
 
 /** Writes the event into the library. With replace off, songs and layouts that differ stay as they are here. */
-function apply(ev, { replace, open }, state, getSong, saveSong, newId) {
+function apply(ev, { replace }, state, getSong, saveSong, newId) {
   const p = plan(ev, state, getSong);
   const write = replace ? [...p.added, ...p.changed] : p.added;
   for (const s of write) saveSong(mergeSong(getSong(s.id), s));
@@ -152,18 +159,16 @@ function apply(ev, { replace, open }, state, getSong, saveSong, newId) {
     if (ev.notes[id]) state.notes[id] = ev.notes[id];
   }
 
-  // The same event imported again updates its setlist. Another setlist with that name is kept.
+  // The same event opened again updates itself. Another event with that name is kept.
   const ids = ev.setlist.ids.filter((id) => getSong(id));
-  let target = state.savedSetlists.find((x) => x.id === ev.setlist.id);
-  const taken = (n) => state.savedSetlists.some((x) => x !== target && x.name === n);
+  let target = state.events.find((x) => x.id === ev.setlist.id);
+  const taken = (n) => state.events.some((x) => x !== target && x.name === n && x.date === ev.setlist.date);
   let name = ev.setlist.name;
   for (let i = 2; taken(name); i++) name = `${ev.setlist.name} (${i})`;
-  const wasOpen = !!target && target.name === state.setlistName;
-  if (!target) state.savedSetlists.unshift((target = { id: ev.setlist.id || newId() }));
-  Object.assign(target, { name, ids });
-  if (open) state.setlist = [...ids];
-  if (open || wasOpen) state.setlistName = name;
-  return { name };
+  const languages = ev.setlist.languages.length ? ev.setlist.languages : (target?.languages ?? [state.languages[0].code]);
+  if (!target) state.events.unshift((target = { id: ev.setlist.id || newId() }));
+  Object.assign(target, { name, date: ev.setlist.date || target.date || '', languages, screens: { ...target.screens, ...ev.setlist.screens }, ids });
+  return { id: target.id, name };
 }
 
 module.exports = { build, validate, matchByText, plan, apply };

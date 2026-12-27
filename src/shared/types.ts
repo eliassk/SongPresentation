@@ -21,6 +21,11 @@ export interface Song {
   medley?: MedleyPart[];
   /** Resolved by the server for a medley. Index matches the "<part>:" prefix of each slide key. */
   parts?: (SongMeta | undefined)[];
+  /** "songtreasures" is an imported original. Its text is locked. */
+  source?: string;
+  /** Id of the original this version was made from. */
+  versionOf?: string;
+  versionName?: string;
   /** Sung language per verse key. "*" applies to the whole song. Set on the live song only. */
   sung?: Record<string, LangCode>;
 }
@@ -40,7 +45,14 @@ export interface SongSummary {
   collection: string;
   collectionKey: string;
   title: Record<LangCode, string>;
-  medley: boolean;
+  /** Number of songs in a medley, else 0. */
+  medley: number;
+  source: string;
+  versionOf: string | null;
+  versionName: string;
+  header: SongHeader;
+  languages: LangCode[];
+  slides: number;
   search: string;
 }
 
@@ -197,15 +209,28 @@ export interface TemplateFont {
   src: string;
 }
 
+/** A meeting: what is sung, in which languages. */
+export interface EventInfo {
+  id: string;
+  name: string;
+  /** "YYYY-MM-DD" or empty. */
+  date: string;
+  languages: LangCode[];
+  /** Languages per display id. A missing display uses its default. */
+  screens: Record<string, LangCode[]>;
+  /** Song or version ids in running order. */
+  ids: string[];
+}
+
 export interface AppState {
   live: { songId: string | null; slideIndex: number; blank: boolean };
   liveSong: Song | null;
-  setlist: string[];
-  setlistName: string;
-  savedSetlists: { id: string; name: string; ids: string[] }[];
+  events: EventInfo[];
+  /** The event open in Live. */
+  eventId: string | null;
   /** Disabled slide indexes per song id. */
   disabled: Record<string, number[]>;
-  /** Operator annotations per song id, then verse key. Kept off the song so re-imports keep them. */
+  /** Operator annotations per song id, then note key: "c" for every refrain, "c#2" for the second one only. */
   notes: Record<string, Record<string, VerseNote>>;
   /** Sung-language overrides per song id, then verse key or "*". */
   sung: Record<string, Record<string, LangCode>>;
@@ -216,17 +241,21 @@ export interface AppState {
   layoutsOff: boolean;
   /** Text size each display fitted to, in px. */
   fitted?: Record<string, number>;
+  /** Number of browsers showing each display. */
+  connected: Record<string, number>;
   /** Marks a line click cycles through. */
   markPresets: string[];
   profiles: Profile[];
   languages: Language[];
-  server: { port: number; ips: string[]; hostname: string };
+  server: { port: number; ips: string[]; hostname: string; version: string };
   songsVersion: number;
   stImport: { collections: { id: string; name: string }[]; languages: string[]; lastSync: string | null } | null;
-  importStatus: { running: boolean; done: number; total: number; message: string; error: string };
+  importStatus: { running: boolean; done: number; total: number; message: string; vars?: Record<string, number>; error: string };
   /** SongTreasures band session being followed. `available` needs a sign-in and imported songs. */
   stSession?: {
     available: boolean;
+    canSignIn: boolean;
+    signedIn: boolean;
     code: string;
     error: string;
     suggestion: { songId: string | null; number: number; collection: string; title: string; updatedAt: string | null } | null;

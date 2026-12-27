@@ -74,7 +74,7 @@ const bad = (message) => Object.assign(new Error(message), { status: 400 });
 /** Keeps known, valid fields only. Everything else falls back to the base template. */
 function normalize(raw) {
   const out = base();
-  if (typeof raw?.id !== 'string' || !raw.id || typeof raw.name !== 'string') throw bad('The template file is damaged.');
+  if (typeof raw?.id !== 'string' || !raw.id || typeof raw.name !== 'string') throw bad('The LED look file is damaged.');
   for (const k of Object.keys(out)) {
     const v = raw[k];
     if (k === 'fonts' || typeof v !== typeof out[k]) continue;
@@ -87,15 +87,15 @@ function normalize(raw) {
     out.fonts = raw.fonts
       .filter((f) => typeof f?.family === 'string' && /^data:[\w./+-]*;base64,[A-Za-z0-9+/=]+$/.test(f.src))
       .map((f) => ({ family: f.family, weight: String(f.weight ?? 'normal'), range: String(f.range ?? ''), src: f.src }));
-  if (out.scene.length + out.fonts.reduce((n, f) => n + f.src.length, 0) > MAX_ASSETS) throw bad('The template is too large.');
+  if (out.scene.length + out.fonts.reduce((n, f) => n + f.src.length, 0) > MAX_ASSETS) throw bad('The LED look is too large.');
   return out;
 }
 
 const wrap = (template) => ({ format: FORMAT, version: VERSION, template });
 
 function unwrap(file) {
-  if (file?.format !== FORMAT) throw bad('This is not a template file.');
-  if (!(file.version <= VERSION)) throw bad('This template file needs a newer version of the app.');
+  if (file?.format !== FORMAT) throw bad('This is not an LED look file.');
+  if (!(file.version <= VERSION)) throw bad('This LED look needs a newer version of the app.');
   return normalize(file.template);
 }
 

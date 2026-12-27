@@ -1,123 +1,113 @@
 <script lang="ts">
-  import { t, ui, setUiLang, UI_LANGS, type UiLang } from '../shared/i18n.svelte';
-  import { app, loadSongs } from './store.svelte';
-  import Live from './Live.svelte';
-  import Songs from './Songs.svelte';
-  import Layouts from './Layouts.svelte';
-  import Displays from './Displays.svelte';
+  import { t } from '../shared/i18n.svelte';
+  import { app, eventName, go, loadSongs, type Tab } from './store.svelte';
+  import Live from './live/Live.svelte';
+  import Events from './events/Events.svelte';
+  import Songs from './songs/Songs.svelte';
+  import Settings from './settings/Settings.svelte';
+  import Done from '@lucide/svelte/icons/circle-check';
+  import Alert from '@lucide/svelte/icons/circle-alert';
 
-  let tab = $state<'live' | 'songs' | 'layouts' | 'displays'>('live');
   loadSongs();
 
-  const tabs = [
+  const tabs: { id: Tab; label: string }[] = [
     { id: 'live', label: 'Live' },
+    { id: 'events', label: 'Events' },
     { id: 'songs', label: 'Songs' },
-    { id: 'layouts', label: 'LED templates' },
-    { id: 'displays', label: 'Displays' },
-  ] as const;
+    { id: 'settings', label: 'Settings' },
+  ];
 
   let onAir = $derived(!!app.state?.liveSong && !app.state.live.blank);
+  let air = $derived(onAir ? t('On air') : app.state?.live.blank ? t('Blanked') : t('Off air'));
+  let screens = $derived((app.state?.profiles ?? []).filter((p) => app.state!.connected[p.id]).length);
 </script>
 
 <div class="shell">
   <header>
     <div class="brand">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
         <rect x="2" y="5" width="9" height="14" rx="2" fill="var(--accent)" />
         <rect x="13" y="5" width="9" height="14" rx="2" fill="var(--text)" />
       </svg>
-      <span>SongPresentation</span>
+      <span class="wide">SongPresentation</span>
     </div>
 
-    <nav aria-label={t("Sections")}>
+    <nav class="seg" aria-label={t('Sections')}>
       {#each tabs as tb (tb.id)}
-        <button class:sel={tab === tb.id} aria-current={tab === tb.id ? 'page' : undefined} onclick={() => (tab = tb.id)}>
-          {t(tb.label)}
-        </button>
+        <button class:on={app.tab === tb.id} aria-current={app.tab === tb.id ? 'page' : undefined} onclick={() => app.tab !== tb.id && go(tb.id)}>{t(tb.label)}</button>
       {/each}
     </nav>
 
     <div class="status">
-      <select class="uilang" value={ui.lang} onchange={(e) => setUiLang(e.currentTarget.value as UiLang)} aria-label={t('App language')}>
-        {#each UI_LANGS as l (l.code)}<option value={l.code}>{l.code.toUpperCase()} · {l.name}</option>{/each}
-      </select>
-      <span class="pill" class:onair={onAir}>
-        <span class="dot"></span>{onAir ? t('On air') : app.state?.live.blank ? t('Blanked') : t('Standby')}
-      </span>
-      <span class="pill" class:offline={!app.online}>
-        <span class="dot"></span>{app.online ? t('Server online') : t('Reconnecting…')}
-      </span>
+      {#if app.event}<span class="pill wide ellipsis">{eventName(app.event)}</span>{/if}
+      <span class="pill" class:onair={onAir} title={air}><span class="dot" class:live={onAir}></span><span class="word">{air}</span></span>
+      {#if app.state && !app.online}
+        <span class="pill onair"><span class="dot live"></span>{t('Reconnecting…')}</span>
+      {:else}
+        <span class="pill wide"><span class="dot" class:ok={screens}></span>{screens ? t('{n} screens connected', { n: screens }) : t('No screens connected')}</span>
+      {/if}
     </div>
   </header>
 
   <main>
     {#if !app.state}
-      <p class="muted pad">{t("Connecting to the local server…")}</p>
-    {:else if tab === 'live'}
+      <p class="muted pad">{t('Starting…')}</p>
+    {:else if app.tab === 'live'}
       <Live />
-    {:else if tab === 'songs'}
+    {:else if app.tab === 'events'}
+      <Events />
+    {:else if app.tab === 'songs'}
       <Songs />
-    {:else if tab === 'layouts'}
-      <Layouts />
     {:else}
-      <Displays />
+      <Settings />
     {/if}
   </main>
+
+  <div class="toasts" role="status">
+    {#if app.toast}
+      <div class="toast" class:bad={app.toast.bad}>
+        {#if app.toast.bad}<Alert size={20} />{:else}<Done size={20} />{/if}
+        <div><strong>{app.toast.title}</strong>{#if app.toast.text}<span>{app.toast.text}</span>{/if}</div>
+      </div>
+    {/if}
+  </div>
 </div>
 
 <style>
-  .shell { height: 100%; display: flex; flex-direction: column; }
-  header {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    gap: 24px;
-    padding: 10px 20px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line);
-  }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 15px; letter-spacing: -0.01em; }
-  nav {
-    display: flex;
-    gap: 2px;
-    padding: 3px;
-    background: var(--panel-3);
-    border-radius: 9px;
-  }
-  nav button {
-    background: transparent;
-    border-color: transparent;
-    padding: 6px 18px;
-    white-space: nowrap;
-    color: var(--text-2);
-    border-radius: 7px;
-  }
-  nav button:hover { background: transparent; color: var(--text); }
-  nav button.sel { background: var(--panel); color: var(--text); box-shadow: var(--shadow); border-color: transparent; }
-  .status { justify-self: end; display: flex; gap: 8px; align-items: center; }
-  .uilang { font-size: 12px; padding: 3px 6px; }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-2);
-    background: var(--panel-2);
-    border-radius: 999px;
-    padding: 4px 11px;
-  }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-  .pill.offline .dot { background: var(--live); }
-  .pill:not(.onair):first-child .dot { background: var(--line-strong); }
-  .pill.onair { background: var(--live-soft); color: var(--live); font-weight: 600; }
-  .pill.onair .dot { background: var(--live); box-shadow: 0 0 0 0 rgba(214, 52, 60, 0.5); animation: pulse 1.8s var(--ease) infinite; }
+  .shell { height: 100%; min-width: 460px; display: flex; flex-direction: column; }
+  header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+  nav button { min-height: 34px; padding: 5px 21px; font-size: 14px; }
+  .status { justify-self: end; display: flex; gap: 8px; min-width: 0; max-width: 100%; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--panel-2); border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
+  .pill.ellipsis { display: block; }
+  .pill.onair { background: var(--live-soft); color: var(--live-ink); }
+  .onair .dot { animation: pulse 1.8s var(--ease) infinite; }
   @keyframes pulse {
+    from { box-shadow: 0 0 0 0 rgba(214, 52, 60, 0.5); }
     to { box-shadow: 0 0 0 6px rgba(214, 52, 60, 0); }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .pill.onair .dot { animation: none; }
-  }
+  @media (prefers-reduced-motion: reduce) { .onair .dot { animation: none; } }
   main { flex: 1; min-height: 0; }
-  .pad { padding: 16px; }
+
+  /* Above the bars with Save and Apply. */
+  .toasts { position: fixed; right: 16px; bottom: 80px; z-index: 50; }
+  .toast { display: flex; gap: 12px; align-items: center; width: 400px; max-width: calc(100vw - 32px); background: var(--text); color: #fff; border-radius: var(--radius); padding: 12px 16px; box-shadow: var(--shadow-pop); font-size: 13px; }
+  .toast :global(svg) { color: #6fcf8f; flex: none; }
+  .toast.bad :global(svg) { color: #ff9a9e; }
+  .toast strong { display: block; font-size: 14px; }
+  .toast span { display: block; overflow-wrap: anywhere; color: #e2ded6; }
+
+  @media (max-width: 1199px) {
+    header { grid-template-columns: auto 1fr auto; padding: 8px 12px; }
+    nav { justify-self: start; }
+    nav button { padding: 5px 13px; font-size: 13px; }
+    .wide { display: none !important; }
+  }
+  @media (max-width: 599px) {
+    header { gap: 10px; }
+    .brand { display: none; }
+    .pill { position: relative; }
+    .word { position: absolute; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
 </style>

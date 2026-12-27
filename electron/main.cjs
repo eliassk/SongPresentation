@@ -106,6 +106,9 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
+    // Another app often sits beside this one.
+    minWidth: 480,
+    minHeight: 600,
     title: 'SongPresentation',
     backgroundColor: '#ebe9e5',
     icon: path.join(__dirname, '..', 'build', 'icon.png'),

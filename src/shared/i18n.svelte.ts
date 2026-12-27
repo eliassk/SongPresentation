@@ -7,7 +7,19 @@ export const UI_LANGS: { code: UiLang; name: string }[] = [
   { code: 'pl', name: 'Polski' },
   { code: 'no', name: 'Norsk' },
 ];
-const DICTS: Record<UiLang, Record<string, string>> = { en: {}, pl, no };
+// Texts with a count hold their forms as "one|other", in Polish "one|few|many".
+const en = {
+  '{n} items': '{n} item|{n} items',
+  '{n} songs': '{n} song|{n} songs',
+  '{n} verses': '{n} verse|{n} verses',
+  '{n} versions': '{n} version|{n} versions',
+  '{n} screens connected': '{n} screen connected|{n} screens connected',
+  '{n} changes from the original': '{n} change from the original|{n} changes from the original',
+  '{n} songs from SongTreasures': '{n} song from SongTreasures|{n} songs from SongTreasures',
+  'Poem · {n} screens': 'Poem · {n} screen|Poem · {n} screens',
+  'Medley · {n} songs': 'Medley · {n} song|Medley · {n} songs',
+};
+const DICTS: Record<UiLang, Record<string, string>> = { en, pl, no };
 
 function detect(): UiLang {
   try {
@@ -37,7 +49,12 @@ function fill(s: string, vars?: Record<string, string | number>) {
 
 /** The English text is the key. A missing translation falls back to English. */
 export function t(en: string, vars?: Record<string, string | number>): string {
-  return fill(DICTS[ui.lang][en] ?? en, vars);
+  const text = DICTS[ui.lang][en] ?? en;
+  const n = vars?.n;
+  if (typeof n !== 'number' || !text.includes('|')) return fill(text, vars);
+  const forms = text.split('|');
+  const kind = new Intl.PluralRules(ui.lang === 'no' ? 'nb' : ui.lang).select(n);
+  return fill(forms[kind === 'one' ? 0 : kind === 'few' ? 1 : forms.length - 1], vars);
 }
 
 /** Translation in a fixed language, e.g. the singers' screen follows its own language. */

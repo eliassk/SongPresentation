@@ -2,7 +2,7 @@
   import { onDestroy, tick } from 'svelte';
   import { tIn } from '../shared/i18n.svelte';
   import type { Profile, Song, VerseNote } from '../shared/types';
-  import { slideKeys, verseLabel, metaFor, sungLanguages } from '../shared/slides';
+  import { slideKeys, verseLabel, noteAt, isReference, metaFor, sungLanguages } from '../shared/slides';
 
   let { profile, song, slideIndex = 0, blank = false, disabled = [], notes, onfit, transparent = false }: {
     profile: Profile;
@@ -20,6 +20,8 @@
   let key = $derived(keys[slideIndex] ?? null);
   let nextIndex = $derived(keys.findIndex((_, i) => i > slideIndex && !disabled.includes(i)));
   let nextKey = $derived(nextIndex === -1 ? null : keys[nextIndex]);
+  let note = $derived(noteAt(notes, keys, slideIndex));
+  let nextNote = $derived(noteAt(notes, keys, nextIndex));
   let enabledCount = $derived(keys.filter((_, i) => !disabled.includes(i)).length);
   let position = $derived(keys.filter((_, i) => i <= slideIndex && !disabled.includes(i)).length);
 
@@ -107,9 +109,9 @@
 {#if blank && profile.blankWithScreens}
   <div class="conf black" style:background={transparent ? 'transparent' : null}></div>
 {:else}
-{#snippet markedLine(line: string, mark: string | undefined, comment: string | undefined)}
+{#snippet markedLine(line: string, mark: string | undefined, comment: string | undefined, ref = false)}
   <!-- The dotted leader ties the right-aligned comment and mark to their line. -->
-  <div class="line marked"><span class="text" class:has={!!(mark || comment)}>{line}</span>{#if mark || comment}<span class="leader"></span>{#if comment}<span class="cmt">{comment}</span>{/if}{#if mark}<span class="mark">{mark}</span>{/if}{/if}</div>
+  <div class="line marked" class:ref><span class="text" class:has={!!(mark || comment)}>{line}</span>{#if mark || comment}<span class="leader"></span>{#if comment}<span class="cmt">{comment}</span>{/if}{#if mark}<span class="mark">{mark}</span>{/if}{/if}</div>
 {/snippet}
 
 <div class="conf" style:font-family={profile.text.font} style:background={transparent ? 'transparent' : null}>
@@ -140,15 +142,15 @@
   >
     {#if key}
       {#if profile.showVerseLabel}<div class="label">{verseLabel(key)}</div>{/if}
-      {#if notes?.[key]?.text}<div class="note">{notes[key].text}</div>{/if}
-      {#each lines(key) as line, n}{@render markedLine(line, notes?.[key]?.marks?.[n], notes?.[key]?.comments?.[n])}{/each}
+      {#if note?.text}<div class="note">{note.text}</div>{/if}
+      {#each lines(key) as line, n}{@render markedLine(line, note?.marks?.[n], note?.comments?.[n], isReference(lines(key), n))}{/each}
     {/if}
   </section>
 
   <section class="next" style:line-height={profile.text.lineHeight}>
     {#if nextKey}
-      <div class="nlabel">{tIn(lang, 'Next')} · {#if nextMeta && nextMeta !== meta}<span class="nsong">{nextMeta.collectionKey ?? ''} {nextMeta.number ?? ''} {nextMeta.title?.[lang] ?? Object.values(nextMeta.title ?? {})[0] ?? ''}</span> · {/if}{verseLabel(nextKey)}{#if notes?.[nextKey]?.text} · <span class="nnote">{notes[nextKey].text}</span>{/if}</div>
-      {#each lines(nextKey).slice(0, NEXT_LINES) as line, n}{@render markedLine(n === NEXT_LINES - 1 && lines(nextKey).length > NEXT_LINES ? line + ' …' : line, notes?.[nextKey]?.marks?.[n], notes?.[nextKey]?.comments?.[n])}{/each}
+      <div class="nlabel">{tIn(lang, 'Next')} · {#if nextMeta && nextMeta !== meta}<span class="nsong">{nextMeta.collectionKey ?? ''} {nextMeta.number ?? ''} {nextMeta.title?.[lang] ?? Object.values(nextMeta.title ?? {})[0] ?? ''}</span>{' · '}{/if}{verseLabel(nextKey)}{#if nextNote?.text}{' · '}<span class="nnote">{nextNote.text}</span>{/if}</div>
+      {#each lines(nextKey).slice(0, NEXT_LINES) as line, n}{@render markedLine(n === NEXT_LINES - 1 && lines(nextKey).length > NEXT_LINES ? line + ' …' : line, nextNote?.marks?.[n], nextNote?.comments?.[n], isReference(lines(nextKey), n))}{/each}
     {:else if song}
       <div class="nlabel">{tIn(lang, 'End of song')}</div>
     {/if}
@@ -200,6 +202,7 @@
   .marked .text { flex: 1; min-width: 0; }
   .marked .text.has { flex: 0 1 auto; }
   .cmt { flex: none; max-width: 40%; font-size: 0.45em; font-style: italic; font-weight: 600; color: #cfcfcf; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ref { font-size: max(20px, 0.45em); font-weight: 400; opacity: 0.65; }
   .leader { flex: 1; min-width: 1em; align-self: center; border-bottom: 0.07em dotted #6a6a6a; margin-top: 0.15em; }
   .nowrap .text { white-space: nowrap; overflow: hidden; }
   .note { text-align: right; font-size: 0.45em; font-style: italic; color: #cfcfcf; font-weight: 600; margin-bottom: 6px; }

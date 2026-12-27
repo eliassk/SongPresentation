@@ -1,10 +1,13 @@
-import type { AppState, LangStyle, Layout, Move, Profile, Song, SongMeta } from './types';
+import type { AppState, EventInfo, LangStyle, Layout, Move, Profile, Song, SongMeta, VerseNote } from './types';
 
 // Keep in sync with slideKeys in server/server.cjs.
 export function slideKeys(song: Song | null): string[] {
-  if (!song) return [];
+  if (!song?.order) return [];
   return song.order.filter((k) => Object.values(song.lyrics).some((l) => l[k]?.length));
 }
+
+/** Languages the song has a text in. An empty entry MAY be left by an old import. */
+export const songLanguages = (song: Pick<Song, 'lyrics'>) => Object.keys(song.lyrics).filter((l) => Object.values(song.lyrics[l]).some((v) => v.length));
 
 /** Part index of a medley slide key "<part>:<verse>", or -1. */
 export function partIndex(key: string | null): number {
@@ -31,6 +34,30 @@ export function verseLabel(key: string): string {
   if (/^b\d*$/.test(key)) return 'Bridge';
   return key;
 }
+
+/** Which time the verse at this position is sung, counted from 1. */
+export const timeSung = (keys: string[], i: number) => keys.slice(0, i + 1).filter((k) => k === keys[i]).length;
+
+/** Note for one place in the song. A refrain MAY have its own note each time it is sung. */
+export function noteAt(notes: Record<string, VerseNote> | undefined, keys: string[], i: number): VerseNote | undefined {
+  if (!notes || !keys[i]) return undefined;
+  return notes[`${keys[i]}#${timeSung(keys, i)}`] ?? notes[keys[i]];
+}
+
+/** SongTreasures puts a Bible reference on the last line of a verse: "(Jan 3:16)", "(Ps. 23)", "(Gal. 2:20; 6:14 | 2 Kor. 4:10)". */
+const PLACE = String.raw`(?:\d\.?\s*)?\p{Lu}[\p{L}.\s]*\d[\d\s:.,;&\u2013-]*[a-f]?\s*`;
+const REFERENCE = new RegExp(String.raw`^\(\s*${PLACE}(?:[|;/&]?\s*${PLACE})*\)[.,;]?$`, 'u');
+/** "(refren 2)" tells how to sing. It MUST stay as large as the text. */
+const HINT = /^\(\s*(?:\d+\s*x?\s*)?(?:ref|zwr|wers|vers|strof|bis|solo|powt|chor|chór|omkved|repeat|gjenta|x\s*\d)/iu;
+export const isReference = (lines: string[], n: number) => {
+  const line = n > 0 && n === lines.length - 1 ? lines[n].trim() : '';
+  return REFERENCE.test(line) && !HINT.test(line);
+};
+
+/** Place of a song in an event. An original and its version count as the same item. Keep in sync with server/server.cjs. */
+export const placeIn = (ids: string[], id: string | null, rootId: (id: string) => string) => (!id ? -1 : ids.includes(id) ? ids.indexOf(id) : ids.findIndex((x) => rootId(x) === rootId(id)));
+
+export const currentEvent = (st: AppState | null): EventInfo | null => st?.events.find((e) => e.id === st.eventId) ?? null;
 
 export const defaultLangStyle = (): LangStyle => ({ color: '#ffffff', italic: false, scale: 1, weight: 600 });
 
@@ -199,14 +226,4 @@ export function layoutCss(l: Layout): string {
     `--box:${alpha(l.boxColor, l.box)}`,
     `--box-r:${l.boxRadius}px`,
   ].join(';');
-}
-
-/** Numbers the stanzas of a pasted poem, so each one becomes a screen. Text that already has "[1]" marks is kept. */
-export function numberStanzas(text: string): string {
-  if (/^\s*\[.+\]\s*$/m.test(text) || !text.trim()) return text;
-  return text
-    .trim()
-    .split(/\r?\n(?:[^\S\n]*\r?\n)+/)
-    .map((s, i) => `[${i + 1}]\n${s}`)
-    .join('\n\n');
 }

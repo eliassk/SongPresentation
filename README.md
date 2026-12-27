@@ -19,7 +19,7 @@ The app checks for a new version at start and every 4 hours. It asks before down
 - Electron starts a local server on port **4000** (`0.0.0.0`, reachable on the LAN).
 - The operator UI, every display and the phone remote are web pages served by that server and kept in sync over WebSocket (`/ws`).
 - A display is a **profile**: resolution, languages, text area, layout, fonts, colours. Open it at `http://<operator>:4000/display/<profile-id>`.
-- Edits in the **Displays** tab go live on all screens immediately.
+- Changes in **Settings → Screens** show on a screen after **Apply**, or at once with **Change it while I edit**.
 
 | Page | URL |
 |---|---|
@@ -28,9 +28,9 @@ The app checks for a new version at start and every 4 hours. It asks before down
 | Stage projector | `/display/stage` |
 | Singers' confidence view | `/display/confidence` |
 | Phone remote | `/remote` |
-| Printable setlist | `/print/setlist` |
+| Printable event | `/print/event` |
 
-`<operator>` is the laptop's IP, or `<computer-name>.local`, which keeps working when the IP changes (needs mDNS: macOS, Windows 10+). Both are listed in the Displays tab.
+`<operator>` is the laptop's IP, or `<computer-name>.local`, which keeps working when the IP changes (needs mDNS: macOS, Windows 10+). Both are listed in **Settings → Screens**.
 
 ## Run and build
 
@@ -63,74 +63,87 @@ macOS only installs signed and notarized updates. Set these repository secrets (
 
 Windows builds are unsigned. Windows SmartScreen may warn on first install; updates still install.
 
-Data (songs, profiles, setlists) is stored as JSON in the Electron user-data folder (`%APPDATA%\SongPresentation` on Windows). `npm run server` uses `./.data`.
+Data (songs, screens, events) is stored as JSON in the Electron user-data folder (`%APPDATA%\SongPresentation` on Windows). `npm run server` uses `./.data`.
 
 ## OBS setup (LED wall PC)
 
 1. Add a **Browser** source with the URL `http://<operator>:4000/display/led-wall`.
 2. Width **2048**, height **1024** (match the profile).
 3. Turn **off** "Shutdown source when not visible" and "Refresh browser when scene becomes active".
-4. A `Transparent` background in the profile overlays lyrics on the mixer AUX video.
+4. A see-through background in the screen's settings overlays lyrics on the mixer AUX video.
 
 Give the operator laptop a DHCP reservation, or use the `.local` address. On Windows, allow the app through the firewall on first start.
 
 ## SongTreasures
 
-Songs tab → **Sign in to SongTreasures** → pick collections and languages → **Import selected**.
-**Check for updates** re-checks imported collections and downloads only new or changed songs.
+Settings → SongTreasures → **Sign in to SongTreasures** → pick songbooks and languages → **Download selected**.
+**Check for updates** downloads only new or changed songs.
+
+- Downloaded texts are locked. Change a song by making **your own version** of it (below).
 
 - Uses the church's own SongTreasures account. Imported songs MUST stay within its licence.
 - API mapping lives in `server/sources/songtreasures.cjs` (API v4.0). Raw samples land in `<data>/songtreasures-raw/`.
-- The Bible collection is not available through this API. Add readings as slides (below).
+- The Bible collection is not available through this API. Add readings as own items (below).
 
-## Operating
+## Live
 
-| Key (Live tab) | Action |
+| Key | Action |
 |---|---|
-| → ↓ Space PgDn | Next verse (skips disabled verses) |
+| → ↓ Space PgDn | Next verse (jumps over skipped verses) |
 | ← ↑ PgUp | Previous verse |
-| B or . | Blank toggle |
-| Digits, Enter | Jump to song number in the current collection |
-| Enter | Show the selected song |
-| [ / ] | Previous / next song in collection |
-| N / P | Next / previous song in setlist |
-| / | Search all collections |
+| B or . | Blank on or off |
+| Digits, Enter | Show the song with that number |
+| Enter | Show the open song |
+| [ / ] | Previous / next song in the songbook |
+| N / P | Next / previous item in the event (an original and its version count as one) |
+| L | LED looks off or on |
+| / | Search |
 
-- Click a verse to skip it. ▶ shows a verse directly.
-- **Screens follow selection** makes a click in the list go live immediately.
-- Language buttons per display: click = only that language, Shift-click = add or remove a column.
-- Setlists: name, save, load, start new, print for musicians.
-- **L** switches the screens between the song's template and the standard one.
+- Search by number (`408`, `DP 408`) or by words. Polish and Norwegian letters are optional. Enter on a number shows it, Enter on words only opens it.
+- A number picks the event's own version of the song, if the open event has one.
+- Click a verse to skip it. **Show** puts a verse on the screens directly.
+- **Notes for singers** are saved per place in the song: a note on one refrain MAY differ from the next, or be used for all of them.
+- The layout follows the window width, down to 480 px, so another app can stay beside it.
 
-## Displays tab
+## Events
 
-- Drag the song number, credits or lyrics in the preview to resize. Drag the text-area label to move it, its corners to resize.
-- **Text area** keeps text off the lower part of the LED wall (default: upper 60%).
-- **Reset layout** restores a profile's defaults (name is kept).
+An event is the list of songs for one meeting, with its date and languages. A new event starts with the default language only. **Close** in Live ends the event: the originals and the default language are used again. Add a language to choose what each screen shows.
 
-## Events: prepare on one computer, show on another
+To prepare on one computer and show on another:
 
-1. Build a setlist in the Live tab, name it, and click **Export event**.
+1. Open the event and click **Save to file**.
 2. Send the `.songevent.json` file to the person running the screens.
-3. They click **Import event** in their Live tab.
+3. They click **Open event from a file**.
 
-The file holds the songs, medleys, notes, skipped verses, sung languages and LED templates. Displays stay as they are on each computer. Importing a newer file of the same event updates its setlist. A song already on the other computer is found by its ID, or by the same title and text (ignoring spaces), so it is not added twice; its wording there is kept. Songs with the same title but different text are added as new. Both computers MUST run a version with this feature. SongTreasures songs in the file MUST stay within the church's licence.
+The file holds the songs, versions, medleys, notes, skipped verses, languages and LED looks. Screens stay as they are on each computer. Opening a newer file of the same event updates it. A song already on the other computer is found by its ID, or by the same title and text (ignoring spaces), so it is not added twice; its wording there is kept. Songs with the same title but different text are added as new. SongTreasures songs in the file MUST stay within the church's licence.
 
-## LED templates and poems
+Setlists from version 0.8 and older become events on the first start. The old data is kept in `state.before-events.json`.
 
-- Every song uses the standard template. Other templates are files: **LED templates → Import template**. The app ships with none. Ready ones are in [`templates/`](templates/) (`*.ledtemplate.json`).
-- Edit a template in the app, then **Export** it to share it. An event file already includes the templates its songs use.
-- A template can carry its own fonts and a **scene**: an HTML file drawn behind the text, with inline CSS, SVG and scripts. It runs in a sandbox without network, so images MUST be data URLs. Leave its background transparent.
+## Songs and versions
+
+- Songs → a song → **Make your own version**: a copy to change for a feast. The original stays as it is and is used unless an event picks the version.
+- A copy made by hand before versions existed MAY be moved under its original with **Make it a version of…**.
+- **Add new**: paste the text, leave an empty line between verses. Without a title, the first line is used. Drag a screen to change the order. A verse that comes back is marked as the refrain. Poems, readings and announcements work the same way: an empty line starts a new screen.
+- A Bible reference on the last line, like `(Obj. 19:7, 9)`, is shown smaller.
+
+## Screens
+
+- Settings → Screens → **Change**. The first page has the everyday choices, **Advanced settings** the rest.
+- Drag the number, authors or text in the picture to resize them. Drag the yellow frame to move the text area, its corners to resize it.
+- **Back to default look** restores a screen's defaults (its name is kept).
+
+## LED looks
+
+- Every song uses the standard look, unless you pick another in its event or in Live. The choice is remembered with the song.
+- Settings → LED looks: make one, or **Open from a file**. The app ships with none. Ready ones are in [`templates/`](templates/) (`*.ledtemplate.json`). An event file already includes the looks its songs use.
+- A look can carry its own fonts and a **moving scene**: an HTML file drawn behind the text, with inline CSS, SVG and scripts. It runs in a sandbox without network, so images MUST be data URLs. Leave its background transparent.
 - To build one from source, make a folder like `templates/christmas-night/` and run `node templates/pack.mjs`.
-- Pick a template for a song in the Live or Songs tab. It is remembered and returns each time the song is shown. Only displays with **Show LED templates on this display** (Displays → Screen) use it; by default the LED wall.
-- Songs tab → **New poem**: paste the text, an empty line starts a new screen.
-- The name above a poem comes from the verse note (**Who reads it**, or **Annotate** in the Live tab). It stays until a later verse has another note. Numbered songs never show their notes this way.
-
-## Slides (announcements, Bible readings)
-
-Songs tab → **New announcement** or **New Bible reading**. Slides are songs without a number: the title (e.g. `Jan 3:16`) shows in the header, and each `[1]`, `[2]`… is one screen. Add them to a setlist like any song.
+- Only screens with **Show LED looks here** use them; by default the LED wall.
+- The name above a poem comes from the verse note (**Who reads it**, or **Notes for singers** in Live). It stays until a later verse has another note. Numbered songs never show their notes this way.
 
 ## Song text format
+
+Text with these markers is also accepted when pasted into the editor.
 
 ```
 [1]

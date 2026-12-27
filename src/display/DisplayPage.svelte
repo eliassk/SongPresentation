@@ -29,6 +29,13 @@
   const transparent = new URLSearchParams(location.search).get('bg') === 'transparent';
   let found = $derived(st?.profiles.find((p) => p.id === profileId) ?? st?.profiles[0] ?? null);
   let profile = $derived(found && transparent ? { ...found, background: { ...found.background, type: 'transparent' as const } } : found);
+
+  // Tells the operator that this display is open somewhere. Sent again after a reconnect.
+  // Depends on the id only: the answer is a new state, so watching the profile would loop.
+  let shownId = $derived(profile?.id);
+  $effect(() => {
+    if (online && shownId) link.send('hello', { display: shownId });
+  });
 </script>
 
 {#if profile && st}

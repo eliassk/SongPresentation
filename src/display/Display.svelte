@@ -4,7 +4,7 @@
   import { assets } from '../shared/templates.svelte';
   import Scene from './Scene.svelte';
   import type { Layout, Move, Profile, Song, VerseNote } from '../shared/types';
-  import { slideKeys, verseLabel, defaultLangStyle, credits, metaFor, sungLanguages, layoutCss, moveCss, unitDelay } from '../shared/slides';
+  import { slideKeys, verseLabel, noteAt, isReference, defaultLangStyle, credits, metaFor, sungLanguages, layoutCss, moveCss, unitDelay } from '../shared/slides';
 
   let { profile, layout = null, transparent = false, nameNotes, song, slideIndex = 0, blank = false, notes, onfit }: {
     profile: Profile;
@@ -54,7 +54,7 @@
   let name = $derived.by(() => {
     if (!nameNotes || !key || meta?.number != null) return '';
     const upTo = keys.slice(0, Math.min(slideIndex, keys.length - 1) + 1);
-    return upTo.map((k) => nameNotes[k]?.text?.trim()).filter(Boolean).pop() ?? '';
+    return upTo.map((_, i) => noteAt(nameNotes, keys, i)?.text?.trim()).filter(Boolean).pop() ?? '';
   });
   let headerStyle = $derived(meta?.header ?? 'full');
   let showIdLine = $derived(
@@ -63,6 +63,9 @@
   let showCreditLine = $derived(!name && headerStyle === 'full' && h.showCredits && hasCredits);
   // An empty header MUST NOT take space or draw its rule.
   let showHeader = $derived(!!name || (h.show && headerStyle !== 'none' && (showIdLine || showCreditLine)));
+
+  // The order repeats verses (a refrain). One copy is enough, unless each time has its own note.
+  let measured = $derived(keys.map((_, i) => i).filter((i) => notes || keys.indexOf(keys[i]) === i));
 
   // One size per song: every slide is fitted off-screen, the smallest wins.
   // Per-slide fitting made the text jump between verses.
@@ -157,7 +160,9 @@
   {:else}{line}{/if}
 {/snippet}
 
-{#snippet slideBody(k: string, hidden: boolean)}
+{#snippet slideBody(pos: number, hidden: boolean)}
+  {@const k = keys[pos]}
+  {@const note = noteAt(notes, keys, pos)}
   {@const ls = langsFor(k)}
   <div
     class="body"
@@ -193,12 +198,13 @@
         >
           {#if profile.showVerseLabel && metaFor(song!, k).number != null}<div class="label">{verseLabel(k)}</div>{/if}
           <div class="lines">
-            {#if i === 0 && notes?.[k]?.text && !name}<div class="note">{notes[k].text}</div>{/if}
+            {#if i === 0 && note?.text && !name}<div class="note">{note.text}</div>{/if}
             {#each song!.lyrics[l]?.[k] ?? [] as line, n}
+              {@const ref = isReference(song!.lyrics[l][k], n)}
               {#if i === 0 && notes}
-                <div class="line marked" class:nowrap={profile.text.noWrap} class:unit={unit === 'lines' || unit === 'all'} style:--d="{delay(k, l, n)}ms"><span class="text">{@render lineText(line, k, l, n)}</span>{#if notes[k]?.comments?.[n]}<span class="cmt">{notes[k].comments[n]}</span>{/if}{#if notes[k]?.marks?.[n]}<span class="mark">{notes[k].marks[n]}</span>{/if}</div>
+                <div class="line marked" class:ref class:nowrap={profile.text.noWrap} class:unit={unit === 'lines' || unit === 'all'} style:--d="{delay(k, l, n)}ms"><span class="text">{@render lineText(line, k, l, n)}</span>{#if note?.comments?.[n]}<span class="cmt">{note.comments[n]}</span>{/if}{#if note?.marks?.[n]}<span class="mark">{note.marks[n]}</span>{/if}</div>
               {:else}
-                <div class="line" class:nowrap={profile.text.noWrap} class:unit={unit === 'lines' || unit === 'all'} style:--d="{delay(k, l, n)}ms">{@render lineText(line, k, l, n)}</div>
+                <div class="line" class:ref class:nowrap={profile.text.noWrap} class:unit={unit === 'lines' || unit === 'all'} style:--d="{delay(k, l, n)}ms">{@render lineText(line, k, l, n)}</div>
               {/if}
             {/each}
           </div>
@@ -264,13 +270,12 @@
       <div class="stage">
         {#if fittedFor === song.id}
           {#key `${song.id}:${slideIndex}`}
-            {@render slideBody(key, false)}
+            {@render slideBody(Math.min(slideIndex, keys.length - 1), false)}
           {/key}
         {/if}
         {#if profile.text.autoFit}
           <div class="measure" bind:this={measure} aria-hidden="true">
-            <!-- The order repeats verses (a chorus); each MUST be measured once. -->
-            {#each [...new Set(keys)] as k (k)}{@render slideBody(k, true)}{/each}
+            {#each measured as pos (pos)}{@render slideBody(pos, true)}{/each}
           </div>
         {/if}
       </div>
@@ -455,6 +460,12 @@
   .cmt { flex: none; max-width: 40%; font-size: 0.45em; font-style: italic; color: #cfcfcf; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note { text-align: right; font-size: 0.5em; font-style: italic; color: #cfcfcf; margin-bottom: 0.2em; }
   .mark { display: inline-block; font-size: 0.45em; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; font-style: normal; background: #cfcfcf; color: #000; border-radius: 0.25em; padding: 0.1em 0.4em; flex: none; text-shadow: none; }
+  /* A Bible reference is there to look up, not to sing. */
+  .ref {
+    font-size: max(20px, 0.45em);
+    font-weight: 400;
+    opacity: 0.65;
+  }
   .line.nowrap {
     white-space: nowrap;
   }

@@ -26,7 +26,7 @@ export async function loadFonts(fonts: TemplateFont[] = []) {
 
 export async function fetchTemplate(id: string): Promise<Layout> {
   const res = await fetch('/api/templates/' + encodeURIComponent(id));
-  if (!res.ok) throw new Error('Template not found.');
+  if (!res.ok) throw new Error('This LED look was not found.');
   return res.json();
 }
 
